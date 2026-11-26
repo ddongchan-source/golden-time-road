@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>골든타임 로드</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Black+Han+Sans&family=Noto+Sans+KR:wght@500;700;900&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/aframe@1.6.0/dist/aframe-v1.6.0.min.js"></script>
+<style>
+/* VOICE: 오락실 미니게임처럼 짧고 신나게, 결과는 경쟁심 나게
+   IDEA: 16비트 아케이드 기판 화면 — 저해상도 3D 골목 + 도트 UI 박스
+   PICTURE: 노을 진 픽셀 골목, 사거리 정사각형 안에 엉킨 원색 차들, 민트색 소방차 길, 주황 테두리 불법 주정차
+   COLOUR and TYPE: 잉크 #1b1530, 종이 #fff6e4, 소방 빨강 #e8382f, 불법 주황 #ff7a1a, 경로 민트 #3ef0c8 / Press Start 2P(숫자) + Black Han Sans + Noto Sans KR
+   LAYOUT: 상단 HUD(단계·게이지·기록), 하단 좌우 아이템, 중앙 하단은 소방차 자리 */
+:root{--ink:#1b1530;--paper:#fff6e4;--red:#e8382f;--orange:#ff7a1a;--mint:#3ef0c8;--mute:#7a6f8c;--line:#e9dcc4}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#2a2140;color:var(--ink);font:16px/1.5 'Noto Sans KR',system-ui,sans-serif;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;word-break:keep-all}
+a-scene{position:fixed;inset:0}
+a-scene canvas{touch-action:none;image-rendering:pixelated}
+.a-enter-vr,.a-enter-ar,.a-orientation-modal{display:none!important}
+.pf{font-family:'Press Start 2P',monospace;letter-spacing:0}
+.ui{position:fixed;z-index:10;pointer-events:none;transition:opacity .25s steps(3),transform .25s steps(3)}
+.box{background:var(--paper);border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:7px 12px}
+#top{top:0;left:0;right:0;padding:max(12px,env(safe-area-inset-top)) 14px 0;display:flex;gap:12px;align-items:flex-start}
+#lvl .tier{font-family:'Black Han Sans','Noto Sans KR',sans-serif;font-size:21px;line-height:1.15;color:var(--red)}
+#lvl .pz{display:flex;gap:8px;align-items:center;margin-top:5px;font-size:10px}
+#dots{display:flex;gap:3px}#dots i{width:10px;height:10px;background:var(--line);border:2px solid var(--ink)}#dots i.done{background:var(--mute)}#dots i.on{background:var(--red)}
+#gauge{flex:1;max-width:460px;margin-inline:auto}
+#gauge .row{display:flex;justify-content:space-between;align-items:center;font-weight:900;font-size:14px}
+#gauge .row .pf{font-size:12px;color:var(--red)}
+#bar{height:18px;margin-top:6px;border:3px solid var(--ink);background:#3a2f52;position:relative}
+#fill{position:absolute;left:0;top:0;bottom:0;width:100%;background:linear-gradient(90deg,#ffb12b,#e8382f)}
+#bar::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 12px,rgba(27,21,48,.85) 12px 15px)}
+#gauge.low #fill{animation:blink .5s steps(2) infinite}
+#clock{text-align:right}#clock .k{font-size:12px;font-weight:900;color:var(--mute)}#clock .pf{font-size:13px;margin-top:4px}
+#snd{pointer-events:auto;width:46px;height:46px;padding:0;display:grid;place-items:center;cursor:pointer;color:var(--ink)}
+#snd svg{width:24px;height:24px}#snd.off{color:#b9ae9c}
+#sub{top:calc(max(12px,env(safe-area-inset-top)) + 86px);left:14px;display:flex;gap:10px}
+#trucks{display:flex;gap:6px;align-items:center;padding:6px 10px}
+#trucks svg{width:30px;height:18px}#trucks .done{opacity:.25}#trucks .on{animation:blink .6s steps(2) infinite}
+#moves{font-size:13px;font-weight:900;padding:6px 10px}#moves .pf{font-size:11px;margin-left:4px}
+body:not([data-mode=puzzle]) #gauge,body:not([data-mode=puzzle]) #sub{opacity:0}
+body[data-mode=intro] #top,body[data-mode=intro] #sub{opacity:0}
+#items{left:0;right:0;bottom:0;padding:0 18px max(18px,env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:flex-end}
+body:not([data-mode=puzzle]) #items{opacity:0;transform:translateY(16px)}
+body:not([data-mode=puzzle]) #items .item{pointer-events:none}
+.item{pointer-events:auto;position:relative;width:92px;height:92px;border:3px solid var(--ink);background:var(--paper);box-shadow:5px 5px 0 var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;color:var(--red);font:900 13px 'Noto Sans KR',sans-serif;padding:0}
+.item:active{transform:translate(3px,3px);box-shadow:2px 2px 0 var(--ink)}
+.item svg{width:36px;height:36px}
+.item .c{position:absolute;top:-12px;right:-12px;min-width:30px;height:30px;padding:0 4px;background:var(--red);color:#fff;border:3px solid var(--ink);display:grid;place-items:center;font:10px 'Press Start 2P',monospace}
+.item:disabled{color:#b9ae9c;cursor:default}.item:disabled .c{background:#b9ae9c}
+.item:focus-visible,.btn:focus-visible,#snd:focus-visible{outline:3px solid var(--mint);outline-offset:3px}
+body.target a-scene canvas{cursor:crosshair}
+.item.arm{background:var(--orange);color:#fff;animation:blink .5s steps(2) infinite}
+#aim{left:50%;bottom:calc(max(18px,env(safe-area-inset-bottom)) + 104px);transform:translateX(-50%);background:var(--orange);color:#fff;border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:7px 14px;font:900 14px 'Noto Sans KR',sans-serif;white-space:nowrap;opacity:0}
+body.target #aim{opacity:1}
+#bubbles{position:fixed;inset:0;z-index:11;pointer-events:none;overflow:hidden}
+.bub{position:absolute;transform:translate(-50%,-100%);background:#fff;color:var(--ink);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);padding:6px 11px;font:700 15px 'Noto Sans KR',sans-serif;white-space:nowrap;animation:rise 3s steps(30,end) forwards}
+.bub::after{content:"";position:absolute;left:14px;bottom:-9px;width:9px;height:9px;background:inherit;border:3px solid var(--ink);border-top:0;border-left:0;transform:skewY(30deg)}
+.bub.ill{background:#fff0e0;border-color:#8a3a00;box-shadow:3px 3px 0 #8a3a00}
+.bub.shout{background:var(--red);color:#fff;font-size:17px;font-weight:900;animation:shout 2.4s steps(24,end) forwards}
+.bub.reply{background:#e9fff8}
+@keyframes rise{0%{opacity:0;transform:translate(-50%,-80%)}8%{opacity:1;transform:translate(-50%,-100%)}70%{opacity:1}100%{opacity:0;transform:translate(-50%,calc(-100% - 110px))}}
+@keyframes shout{0%{opacity:0;transform:translate(-50%,-100%) scale(.5)}10%{opacity:1;transform:translate(-50%,-100%) scale(1.12)}18%{transform:translate(-50%,-100%) scale(1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,calc(-100% - 40px))}}
+#toast{left:50%;top:38%;transform:translate(-50%,-50%);text-align:center;opacity:0;white-space:nowrap}
+#toast.on{opacity:1}
+#toast b{display:block;font:400 clamp(30px,6vw,52px) 'Black Han Sans','Noto Sans KR',sans-serif;color:#fff;text-shadow:4px 0 var(--ink),-4px 0 var(--ink),0 4px var(--ink),0 -4px var(--ink),6px 6px 0 var(--red)}
+#toast small{display:inline-block;margin-top:10px;font:900 15px 'Noto Sans KR',sans-serif;color:#fff;background:var(--ink);padding:5px 12px}
+#overlay{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(27,21,48,.55)}
+#overlay.on{display:flex}
+.card{width:min(480px,100%);max-height:100%;overflow:auto;background:var(--paper);border:4px solid var(--ink);box-shadow:10px 10px 0 var(--ink);padding:24px 22px 20px;animation:pop .3s steps(4)}
+.card h1,.card h2{font-family:'Black Han Sans','Noto Sans KR',sans-serif;font-weight:400;line-height:1.08;margin:6px 0 12px;text-wrap:balance}
+.card h1{font-size:clamp(40px,10vw,54px);color:var(--red);text-shadow:4px 4px 0 var(--ink)}
+.card h2{font-size:32px}
+.card p{margin:0 0 12px}
+.card .k{font:10px 'Press Start 2P',monospace;color:var(--mute)}
+.card .lead{font-size:16px}
+.card .o{color:var(--orange)}.card .m{color:#0e9c7e}
+.how{margin:12px 0 16px;padding:0;list-style:none;display:grid;gap:8px;counter-reset:h}
+.how li{counter-increment:h;display:grid;grid-template-columns:30px 1fr;gap:10px;font-size:15px;align-items:start}
+.how li::before{content:counter(h);width:30px;height:30px;background:var(--red);color:#fff;border:3px solid var(--ink);display:grid;place-items:center;font:11px 'Press Start 2P',monospace}
+.big{font:clamp(26px,7vw,36px) 'Press Start 2P',monospace;color:var(--red);margin:4px 0 6px}
+.rank{border:3px solid var(--ink);margin:12px 0 14px;max-height:300px;overflow:auto}
+.rank div{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 10px;border-bottom:2px solid var(--line);font-size:14px;font-weight:700}
+.rank div:last-child{border-bottom:0}
+.rank .n,.rank .t{font:10px 'Press Start 2P',monospace}
+.rank .t{text-align:right;white-space:nowrap}
+.rank .me{background:var(--orange);color:#fff}
+.rank .top .n{color:var(--red)}
+.btns{display:grid;gap:10px;margin-top:6px}
+.btn{min-height:50px;border:3px solid var(--ink);background:#efe3cc;color:var(--ink);font:900 16px 'Noto Sans KR',sans-serif;cursor:pointer;box-shadow:4px 4px 0 var(--ink)}
+.btn.pri{background:var(--red);color:#fff;font-size:18px}
+.btn:active{transform:translate(3px,3px);box-shadow:1px 1px 0 var(--ink)}
+.note{font-size:12px;color:var(--mute);margin:10px 0 0}
+#fade{position:fixed;inset:0;z-index:30;background:#1b1530;opacity:0;pointer-events:none;transition:opacity .4s steps(5)}
+#fade.on{opacity:1}
+#fade span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:11px 'Press Start 2P',monospace;color:#ffd479;white-space:nowrap;animation:blink .8s steps(2) infinite}
+@keyframes blink{50%{opacity:.35}}
+@keyframes pop{from{transform:scale(.9);opacity:0}}
+@media (max-width:640px){
+  #top{flex-wrap:wrap;gap:8px}
+  #gauge{order:3;flex-basis:100%;max-width:none}
+  #sub{top:calc(max(12px,env(safe-area-inset-top)) + 140px)}
+  .item{width:74px;height:74px}.item svg{width:28px;height:28px}
+  #lvl .tier{font-size:18px}
+}
+@media (prefers-reduced-motion:reduce){.bub,.card{animation-duration:.01s}}
+</style>
+<script>
+{
+const THREE = AFRAME.THREE, V3 = THREE.Vector3;
+const CELL = 2.6, D = 10, TL = 7.4;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const ri = (a, b) => Math.floor(rnd(a, b + 1));
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const key = c => c[0] + ',' + c[1];
+const ease = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+const DIRV = { N: [0, -1], E: [1, 0], W: [-1, 0] };
+
+// ───────── 조절 값 ─────────
+// 4단계 × 2문제 = 8문제. 단계가 오를수록 사거리(정사각형)가 커지고, 차가 늘고, 소방차가 늘고, 게이지 시간이 짧아짐
+const TIERS = [
+  // cars: 목표 차량 수, minMoves: 1번 소방차 길의 최소 풀이 수, minSub: 2·3번 소방차 길의 최소 풀이 수
+  { name: '긴급 출동',      sub: '소방차 1대 · 6×6 사거리', N: 6, trucks: 1, time: 90,  cars: [11, 12], minMoves: [6, 7],  minSub: 0 },
+  { name: '소방대응 1단계', sub: '소방차 1대 · 7×7 사거리', N: 7, trucks: 1, time: 90,  cars: [15, 16], minMoves: [7, 8],  minSub: 0 },
+  { name: '소방대응 2단계', sub: '소방차 2대 · 8×8 사거리', N: 8, trucks: 2, time: 110, cars: [19, 21], minMoves: [7, 8],  minSub: 2 },
+  { name: '소방대응 3단계', sub: '소방차 3대 · 9×9 사거리', N: 9, trucks: 3, time: 120, cars: [22, 24], minMoves: [7, 8],  minSub: 2 },
+];
+const PUZZLES = [];
+TIERS.forEach((t, ti) => t.cars.forEach((c, k) => PUZZLES.push({ tier: ti, k, N: t.N, trucks: t.trucks, time: t.time, cars: c, minMoves: t.minMoves[k], minSub: t.minSub })));
+const ITEMS = { mega: 3, force: 4 };   // 한 판(8문제) 동안 쓸 수 있는 아이템 수 (강제처분은 1회에 1대)
+const ILLEGAL_RATE = .3;               // 불법 주정차(주황 테두리) 비율
+const PIXEL = { on: true, levels: 12, dither: .5, scan: .15, sat: 1.15 }; // BM 레트로 '16비트' 프리셋
+
+// 말풍선 문구
+const TALK_ILLEGAL = ['잠깐 주차한건데....', '금방 뺄건데 이게 뭐에요!', '5분만 세운 거예요!', '편의점만 잠깐 들렀어요', '여기 원래 다들 세워요~', '비상등 켜놨잖아요!', '밥만 먹고 뺄게요…'];
+const TALK_NORMAL = ['아 왜 밀어요!', '빵빵! 저도 바빠요', '어디로 빼라는 거야…', '소방차다! 비켜드려요', '저 앞차가 문제예요!'];
+const TALK_SMASH = ['그렇다고 부수면 어떡합니까!', '내 차!!!', '보험 되나요 이거?!', '아니 잠깐만요!!'];
+const TALK_REPLY = ['네네 지금 빼요!', '아이고 죄송합니다!', '바로 뺄게요!', '1분만요… 아니 지금 빼요!'];
+const PLATE_CH = '가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주하허호'.split('');
+
+// 랭킹용 가상 사용자
+const FAKE_NAMES = ['골목대장', '119히어로', '사이렌킴', '출동정신', '소방관꿈나무', '빼주세요', '주차의신', '골든타이머', '불꽃소년', '레드트럭', '호스맨', '안전제일', '방화복', '민트로드', '차빼요', '삐뽀삐뽀', '긴급출동러', '소화전지킴이', '야간당직', '한밤의사이렌', '골목탐험가', '빨간맛', '오함마장인', '확성기빌런'];
+
+AFRAME.registerComponent('game', {
+  init() {
+    const sc = this.el, scene = sc.object3D;
+    const $ = id => document.getElementById(id);
+    const cam = $('cam').object3D;
+
+    // ───────── 재질 · 지오메트리 ─────────
+    const std = (c, r = .9, o = {}) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: r, metalness: 0, flatShading: true }, o));
+    const M = {
+      road: std('#585169'), tile: std('#6d6585'), walk: std('#c9bcae'), ground: std('#4f485f'), zebra: std('#f3efe6'), border: std('#fff1c4', .8, { emissive: '#fff1c4', emissiveIntensity: .25 }),
+      win: std('#3d3656'), lit: std('#ffd479', .6, { emissive: '#ffbf4a', emissiveIntensity: .7 }), roof: std('#9d8fa8'), tank: std('#5fa0d8'), pole: std('#4a4458'),
+      glass: std('#2b3a55', .35), tire: std('#222028'), dark: std('#34303d'), chrome: std('#d6d2dc', .45), tRed: std('#e3271d', .55), tWhite: std('#f7f4ee'),
+      head: std('#fffbe6', .5, { emissive: '#fff1b0', emissiveIntensity: .6 }), tail: std('#ff4a4a', .5, { emissive: '#ff2020', emissiveIntensity: .5 }),
+      lbRed: std('#ff2a2a', .4, { emissive: '#ff0000', emissiveIntensity: 1 }), lbBlue: std('#2f6bff', .4, { emissive: '#1450ff', emissiveIntensity: 1 }),
+      route: std('#3ef0c8', .7, { emissive: '#20d8b0', emissiveIntensity: .45 }), routeDim: std('#5b6a6e', .95),
+      illegal: std('#ff7a1a', .6, { emissive: '#ff5a00', emissiveIntensity: .8 }),
+      arrow: new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide }), arrowDim: new THREE.MeshBasicMaterial({ color: '#9aa3a6', side: THREE.DoubleSide }),
+      puff: std('#ffffff', 1, { transparent: true, opacity: .9 }),
+    };
+    const WALLS = ['#efe0c2', '#e2c49a', '#d79a78', '#b8c6d6', '#c4d3a4', '#ecb3ab', '#d6c8e8'];
+    const SIGNS = ['#e8382f', '#2f7de8', '#22b07a', '#f2c230', '#9b4de0'];
+    WALLS.forEach((c, i) => M['wall' + i] = std(c));
+    SIGNS.forEach((c, i) => M['sign' + i] = std(c, .7, { emissive: c, emissiveIntensity: .25 }));
+    const CAR_COLORS = ['#ff4f5e', '#ffb703', '#2ec4b6', '#3a86ff', '#8338ec', '#06d6a0', '#ff8fab', '#5c677d', '#fb8500', '#219ebc', '#e63946', '#90be6d'];
+    const carMats = {};
+    const cmat = c => carMats[c] || (carMats[c] = std(c, .5));
+    const GEO = { box: new THREE.BoxGeometry(1, 1, 1), cyl: new THREE.CylinderGeometry(.5, .5, 1, 8), ball: new THREE.IcosahedronGeometry(.5, 0) };
+    const sh = new THREE.Shape();
+    [[0, .55], [.5, -.1], [.2, -.1], [.2, -.55], [-.2, -.55], [-.2, -.1], [-.5, -.1]].forEach((p, i) => i ? sh.lineTo(p[0], p[1]) : sh.moveTo(p[0], p[1]));
+    GEO.arrow = new THREE.ShapeGeometry(sh); GEO.arrow.rotateX(-Math.PI / 2);
+
+    function part(g, geo, mat, x, y, z, sx, sy, sz, shadow = true) {
+      const m = new THREE.Mesh(GEO[geo], typeof mat === 'string' ? M[mat] : mat);
+      m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.castShadow = shadow; m.receiveShadow = true; g.add(m); return m;
+    }
+    class Batch {
+      constructor() { this.items = {}; }
+      add(geo, mat, x, y, z, sx, sy, sz) { (this.items[geo + '|' + mat] ||= []).push([x, y, z, sx, sy, sz]); }
+      build(parent) {
+        const o = new THREE.Object3D();
+        for (const k in this.items) {
+          const [g, m] = k.split('|'), arr = this.items[k];
+          const inst = new THREE.InstancedMesh(GEO[g], M[m], arr.length);
+          arr.forEach((a, i) => { o.position.set(a[0], a[1], a[2]); o.scale.set(a[3], a[4], a[5]); o.updateMatrix(); inst.setMatrixAt(i, o.matrix); });
+          inst.castShadow = !['road', 'tile', 'walk', 'zebra', 'border'].includes(m); inst.receiveShadow = true; inst.frustumCulled = false;
+          parent.add(inst);
+        }
+      }
+    }
+    function addL(B, f, u, y, v, su, sy, sv, mat, geo = 'box') {
+      const x = f.ox + f.tx * u + f.nx * v, z = f.oz + f.tz * u + f.nz * v, ax = Math.abs(f.tx) > .5;
+      B.add(geo, mat, x, y, z, ax ? su : sv, sy, ax ? sv : su);
+    }
+    function building(B, f, u0, w, h, shop) {
+      const uc = u0 + w / 2, ww = w - .4, fl = Math.floor(h / 3), wall = 'wall' + ri(0, WALLS.length - 1);
+      addL(B, f, uc, h / 2, D / 2, ww, h, D, wall);
+      addL(B, f, uc, h + .2, D / 2, ww + .2, .4, D + .2, 'roof');
+      const nw = Math.max(1, Math.floor(ww / 2.6));
+      for (let k = shop ? 1 : 0; k < fl; k++) for (let m = 0; m < nw; m++)
+        addL(B, f, u0 + .2 + (m + .5) * ww / nw, k * 3 + 1.6, -.04, 1.2, 1.3, .14, Math.random() < .28 ? 'lit' : 'win');
+      if (shop) {
+        const sg = 'sign' + ri(0, SIGNS.length - 1);
+        addL(B, f, uc, 1.3, -.04, ww - 1.2, 2.2, .14, 'win');
+        addL(B, f, uc, 2.85, -.75, ww - .6, .16, 1.5, sg);
+        addL(B, f, uc, 3.6, -.14, ww - .4, .8, .3, sg);
+      }
+      if (Math.random() < .65) addL(B, f, u0 + rnd(1.5, w - 1.5), h + 1, rnd(3, D - 2), 1.5, 1.4, 1.5, 'tank', 'cyl');
+      if (Math.random() < .5) addL(B, f, u0 + rnd(1.2, w - 1.2), h + .75, rnd(2, D - 2), 1.6, .8, 1.1, 'roof');
+    }
+    function span(B, f, u0, u1) {
+      if (u1 - u0 < 1) return;
+      addL(B, f, (u0 + u1) / 2, .07, -.5, u1 - u0, .14, 1, 'walk');
+      let u = u0;
+      while (u1 - u > 3.5) {
+        let w = Math.min(rnd(7, 12), u1 - u); if (u1 - u - w < 4) w = u1 - u;
+        building(B, f, u, w, rnd(7, 16), Math.random() < .6); u += w;
+      }
+      for (let p = u0 + rnd(4, 10); p < u1 - 2; p += rnd(16, 24)) {
+        addL(B, f, p, 4.5, -.6, .34, 9, .34, 'pole', 'cyl');
+        addL(B, f, p, 8.2, -.6, 1.8, .18, .18, 'pole');
+      }
+    }
+
+    // ───────── 모델 (앞이 -z) ─────────
+    function makeCar(len) {
+      const g = new THREE.Group(), b = cmat(pick(CAR_COLORS)), v = Math.random();
+      if (len === 2) {
+        part(g, 'box', b, 0, .62, 0, 2, .62, 4.5);
+        if (v < .45) { part(g, 'box', 'glass', 0, 1.18, .25, 1.78, .56, 2.3); part(g, 'box', b, 0, 1.5, .3, 1.84, .1, 1.95); }
+        else if (v < .8) { part(g, 'box', 'glass', 0, 1.3, .5, 1.82, .8, 3.1); part(g, 'box', b, 0, 1.74, .55, 1.86, .1, 2.9); }
+        else { part(g, 'box', b, 0, 1.4, -1.45, 1.96, 1.15, 1.55); part(g, 'box', 'glass', 0, 1.55, -2.24, 1.8, .5, .05, false); part(g, 'box', cmat(pick(CAR_COLORS)), 0, 1.12, .8, 2, .38, 2.85); }
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const w = part(g, 'cyl', 'tire', sx * .95, .38, sz * 1.45, .76, .3, .76); w.rotation.z = Math.PI / 2; }
+        for (const sx of [-1, 1]) { part(g, 'box', 'head', sx * .62, .74, -2.26, .45, .18, .06, false); part(g, 'box', 'tail', sx * .66, .74, 2.26, .4, .16, .06, false); }
+      } else {
+        if (v < .5) { // 마을버스
+          part(g, 'box', b, 0, 1.55, 0, 2.3, 2.3, 7.2);
+          part(g, 'box', 'glass', 0, 2.05, .1, 2.34, .75, 6.6);
+          part(g, 'box', 'tWhite', 0, 2.75, 0, 2.2, .1, 6.8);
+        } else { // 탑차
+          part(g, 'box', b, 0, 1.25, -2.6, 2.2, 1.7, 2);
+          part(g, 'box', 'glass', 0, 1.6, -3.62, 2, .7, .06, false);
+          part(g, 'box', cmat(pick(CAR_COLORS)), 0, 1.75, .9, 2.3, 2.5, 5.2);
+        }
+        for (const sx of [-1, 1]) for (const sz of [-2.6, 2.4]) { const w = part(g, 'cyl', 'tire', sx * 1.05, .45, sz, .9, .32, .9); w.rotation.z = Math.PI / 2; }
+        for (const sx of [-1, 1]) part(g, 'box', 'head', sx * .7, .8, -3.62, .45, .2, .06, false);
+      }
+      return g;
+    }
+    function makeTruck() {
+      const g = new THREE.Group();
+      part(g, 'box', 'dark', 0, .55, 0, 2.3, .4, 7.2);
+      part(g, 'box', 'tRed', 0, 1.85, -2.6, 2.4, 1.9, 2.2);
+      part(g, 'box', 'glass', 0, 2.25, -3.68, 2.2, .85, .08, false);
+      for (const s of [-1, 1]) part(g, 'box', 'glass', s * 1.21, 2.25, -2.8, .04, .75, 1.3, false);
+      part(g, 'box', 'tWhite', 0, .85, -3.72, 2.42, .35, .14);
+      for (const s of [-1, 1]) part(g, 'box', 'head', s * .8, 1.2, -3.72, .4, .22, .08, false);
+      part(g, 'box', 'tRed', 0, 1.95, 1.15, 2.4, 2.1, 4.9);
+      part(g, 'box', 'tWhite', 0, 1.25, 0, 2.44, .22, 7.25);
+      for (const s of [-1, 1]) for (const z of [-.4, 1.2, 2.8]) part(g, 'box', 'chrome', s * 1.215, 2.05, z, .04, 1.5, 1.35, false);
+      for (const x of [-.55, .55]) part(g, 'box', 'chrome', x, 3.2, .6, .1, .12, 6);
+      for (let z = -2.2; z <= 3.4; z += .55) part(g, 'box', 'chrome', 0, 3.2, z, 1.1, .06, .08, false);
+      part(g, 'box', 'dark', 0, 2.83, -3.2, 1.9, .05, .4, false);
+      part(g, 'box', 'lbRed', -.45, 2.92, -3.2, .85, .18, .35, false);
+      part(g, 'box', 'lbBlue', .45, 2.92, -3.2, .85, .18, .35, false);
+      for (const s of [-1, 1]) for (const z of [-2.5, 1.4, 2.7]) { const w = part(g, 'cyl', 'tire', s * 1.05, .48, z, .96, .34, .96); w.rotation.z = Math.PI / 2; }
+      return g;
+    }
+
+    // ───────── 조명 · 배경 ─────────
+    const SKY = '#f2b48e';
+    scene.background = new THREE.Color(SKY);
+    scene.fog = new THREE.Fog(SKY, 45, 150);
+    scene.add(new THREE.HemisphereLight('#ffe9d6', '#5b4f73', .95));
+    const sun = new THREE.DirectionalLight('#ffd6a6', 1.7);
+    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -50, right: 50, top: 50, bottom: -50, near: 1, far: 220 });
+    sun.shadow.bias = -.0004; sun.shadow.normalBias = .03;
+    scene.add(sun, sun.target);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), M.ground);
+    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+    const truckPool = [makeTruck(), makeTruck(), makeTruck()];
+    truckPool.forEach(t => { t.visible = false; scene.add(t); });
+
+    // ───────── 픽셀 후처리 (저해상도 렌더 → 색 제한 + 디더링 + 스캔라인) ─────────
+    const post = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false,
+      uniforms: { tScene: { value: null }, uLow: { value: new THREE.Vector2(1, 1) }, uLevels: { value: PIXEL.levels }, uDither: { value: PIXEL.dither }, uScan: { value: PIXEL.scan }, uSat: { value: PIXEL.sat } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
+      fragmentShader: `precision highp float;
+        uniform sampler2D tScene; uniform vec2 uLow; uniform float uLevels,uDither,uScan,uSat; varying vec2 vUv;
+        float bayer2(vec2 a){ a=floor(a); return fract(a.x*.5 + a.y*a.y*.75); }
+        float bayer4(vec2 a){ return bayer2(.5*a)*.25 + bayer2(a); }
+        vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
+        vec3 toSRGB(vec3 c){ return mix(c*12.92, 1.055*pow(c,vec3(1./2.4))-.055, step(.0031308,c)); }
+        void main(){
+          vec2 cell = floor(vUv*uLow);
+          vec3 col = toSRGB(aces(texture2D(tScene,(cell+.5)/uLow).rgb));
+          float l = dot(col, vec3(.299,.587,.114));
+          col = clamp(mix(vec3(l), col, uSat), 0., 1.);
+          float n = uLevels - 1.;
+          col = floor(clamp(col + (bayer4(cell)-.5)*uDither/n, 0., 1.)*n + .5)/n;
+          col *= 1. - uScan*.45*step(fract(vUv.y*uLow.y), .3);
+          gl_FragColor = vec4(col, 1.);
+        }`,
+    });
+    const postScene = new THREE.Scene(), postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), post));
+    const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true });
+    post.uniforms.tScene.value = rt.texture;
+    const bufSize = new THREE.Vector2();
+    const setupPixel = () => {
+      const R = sc.renderer, raw = R.render.bind(R);
+      R.render = (s, c) => {
+        if (s !== scene || !PIXEL.on || R.getRenderTarget() !== null) return raw(s, c);
+        R.getDrawingBufferSize(bufSize);
+        const pxCss = Math.max(2, Math.min(4, Math.round(innerHeight / 250)));
+        const px = pxCss * bufSize.y / Math.max(1, innerHeight);
+        const w = Math.max(1, Math.round(bufSize.x / px)), h = Math.max(1, Math.round(bufSize.y / px));
+        if (rt.width !== w || rt.height !== h) rt.setSize(w, h);
+        R.setRenderTarget(rt); raw(s, c); R.setRenderTarget(null);
+        post.uniforms.uLow.value.set(w, h);
+        raw(postScene, postCam);
+      };
+    };
+    sc.renderer ? setupPixel() : sc.addEventListener('renderstart', setupPixel);
+
+    // ───────── 상태 ─────────
+    let S = null, world = null, mode = 'intro', camMode = 'chase', camTrans = null, camFocus = truckPool[0], shake = 0, time = 0, inputLock = false;
+    const tweens = [], movers = [];
+    const run = { idx: 0, items: { ...ITEMS }, total: 0, pz: 0, left: 1, ranked: true, moves: 0, itemsAtStart: { ...ITEMS } };
+    const setMode = m => { mode = m; document.body.dataset.mode = m; };
+
+    // ───────── 퍼즐 로직 ─────────
+    const cellsOf = c => { const r = []; for (let t = 0; t < c.len; t++) r.push(c.axis === 'h' ? [c.i + t, c.j] : [c.i, c.j + t]); return r; };
+    function mark(c, v) { for (const [i, j] of cellsOf(c)) S.grid[j * S.N + i] = v; }
+    const free = (i, j) => i >= 0 && j >= 0 && i < S.N && j < S.N && S.grid[j * S.N + i] < 0;
+    function slideRange(c) {
+      let neg = 0, pos = 0;
+      if (c.axis === 'h') { while (free(c.i - neg - 1, c.j)) neg++; while (free(c.i + c.len + pos, c.j)) pos++; }
+      else { while (free(c.i, c.j - neg - 1)) neg++; while (free(c.i, c.j + c.len + pos)) pos++; }
+      return { neg, pos };
+    }
+    // 너비 우선 탐색: 경로 칸이 모두 비는 최단 이동 순서 (차 하나를 몇 칸 밀든 1수)
+    function solveCars(N, cars, goal, cap) {
+      const n = cars.length, hor = cars.map(c => c.axis === 'h'), fix = cars.map(c => c.axis === 'h' ? c.j : c.i), lens = cars.map(c => c.len);
+      const grid = new Int16Array(N * N);
+      const fill = p => { grid.fill(-1); for (let k = 0; k < n; k++) for (let t = 0; t < lens[k]; t++) { const i = hor[k] ? p[k] + t : fix[k], j = hor[k] ? fix[k] : p[k] + t; grid[j * N + i] = k; } };
+      const isGoal = p => goal.every(([gi, gj]) => { for (let k = 0; k < n; k++) { if (hor[k]) { if (fix[k] === gj && gi >= p[k] && gi < p[k] + lens[k]) return false; } else if (fix[k] === gi && gj >= p[k] && gj < p[k] + lens[k]) return false; } return true; });
+      const p0 = Int8Array.from(cars.map(c => c.axis === 'h' ? c.i : c.j));
+      if (isGoal(p0)) return [];
+      const states = [p0], parent = [-1], mv = [null], seen = new Set([p0.join(',')]);
+      for (let head = 0; head < states.length && states.length < cap; head++) {
+        const p = states[head]; fill(p);
+        for (let k = 0; k < n; k++) {
+          const at = (q) => hor[k] ? grid[fix[k] * N + q] : grid[q * N + fix[k]];
+          const tryPush = np => {
+            const q = p.slice(); q[k] = np; const s = q.join(',');
+            if (seen.has(s)) return false; seen.add(s); states.push(q); parent.push(head); mv.push([k, np]);
+            return isGoal(q);
+          };
+          for (let q = p[k] - 1; q >= 0 && at(q) < 0; q--) if (tryPush(q)) return trace(states.length - 1);
+          for (let q = p[k] + lens[k]; q < N && at(q) < 0; q++) if (tryPush(q - lens[k] + 1)) return trace(states.length - 1);
+        }
+      }
+      return null;
+      function trace(ix) { const out = []; while (parent[ix] >= 0) { out.unshift(mv[ix]); ix = parent[ix]; } return out; }
+    }
+    // 소방차 경로: 사거리 네 방향 중 서로 다른 골목에서 진입해 반대편으로 직진만 함
+    const SIDES = { S: [0, -1], N: [0, 1], E: [-1, 0], W: [1, 0] }; // 진입하는 골목 → 진행 방향
+    function genRoutes(N, count) {
+      const sides = shuffle(['S', 'N', 'E', 'W']).slice(0, count), used = { v: new Set(), h: new Set() }, out = [];
+      for (const side of sides) {
+        const dir = SIDES[side], ax = dir[0] ? 'h' : 'v';
+        const lanes = [...Array(N).keys()].filter(l => !used[ax].has(l)); // 같은 축이면 서로 다른 차선
+        const lane = pick(lanes); used[ax].add(lane);
+        const cells = [];
+        for (let t = 0; t < N; t++) {
+          const q = (dir[0] > 0 || dir[1] > 0) ? t : N - 1 - t;
+          cells.push(ax === 'v' ? [lane, q] : [q, lane]);
+        }
+        out.push({ side, dir, lane, cells });
+      }
+      return out;
+    }
+    // 생성: 모든 소방차 경로를 비운 '정답 상태'에 차를 놓고 → 무작위로 밀어 섞음 (되돌릴 수 있는 이동만 쓰므로 항상 풀림)
+    function generate(P, routes, deadline = performance.now() + 1800) {
+      const N = P.N, forb = new Set(routes.flatMap(r => r.cells.map(key)));
+      const r0 = routes[0].cells, allRoute = routes.flatMap(r => r.cells);
+      let best = null;
+      for (let a = 0; a < 80 && (a < 4 || performance.now() < deadline); a++) { // 제한 시간(약 1.8초) 동안 여러 판을 만들어 가장 어려운 판을 고름
+        const cars = [], grid = new Int16Array(N * N).fill(-1);
+        const put = (c, v) => { for (const [i, j] of cellsOf(c)) grid[j * N + i] = v; };
+        for (let tries = 0; cars.length < P.cars && tries < 4000; tries++) {
+          const len = Math.random() < .28 ? 3 : 2, axis = Math.random() < .5 ? 'h' : 'v';
+          const c = { len, axis, i: ri(0, axis === 'h' ? N - len : N - 1), j: ri(0, axis === 'v' ? N - len : N - 1) };
+          if (cellsOf(c).some(([i, j]) => forb.has(i + ',' + j) || grid[j * N + i] >= 0)) continue;
+          cars.push(c); put(c, cars.length - 1);
+        }
+        const fr = (i, j) => i >= 0 && j >= 0 && i < N && j < N && grid[j * N + i] < 0;
+        const blocked = cells => cells.filter(([i, j]) => grid[j * N + i] >= 0).length;
+        for (let s = 0; s < 260 && cars.length; s++) {
+          let bestMv = null, bestSc = -1;
+          for (let t = 0; t < 6; t++) {
+            const k = ri(0, cars.length - 1), c = cars[k]; if (!c) continue;
+            let neg = 0, pos = 0;
+            if (c.axis === 'h') { while (fr(c.i - neg - 1, c.j)) neg++; while (fr(c.i + c.len + pos, c.j)) pos++; }
+            else { while (fr(c.i, c.j - neg - 1)) neg++; while (fr(c.i, c.j + c.len + pos)) pos++; }
+            if (!neg && !pos) continue;
+            const d = (Math.random() < neg / (neg + pos)) ? -ri(1, neg) : ri(1, pos);
+            put(c, -1); c.axis === 'h' ? c.i += d : c.j += d; put(c, k);
+            const scr = blocked(r0) * 2 + blocked(allRoute) * .5 + Math.random();
+            put(c, -1); c.axis === 'h' ? c.i -= d : c.j -= d; put(c, k);
+            if (scr > bestSc) { bestSc = scr; bestMv = [k, d]; }
+          }
+          if (!bestMv) continue;
+          if (Math.random() < .35) { const k = ri(0, cars.length - 1), c = cars[k]; let neg = 0, pos = 0;
+            if (c.axis === 'h') { while (fr(c.i - neg - 1, c.j)) neg++; while (fr(c.i + c.len + pos, c.j)) pos++; } else { while (fr(c.i, c.j - neg - 1)) neg++; while (fr(c.i, c.j + c.len + pos)) pos++; }
+            if (neg || pos) bestMv = [k, (Math.random() < neg / (neg + pos)) ? -ri(1, neg) : ri(1, pos)]; }
+          const [k, d] = bestMv, c = cars[k];
+          put(c, -1); c.axis === 'h' ? c.i += d : c.j += d; put(c, k);
+        }
+        // 최단 풀이 수가 목표 범위(minMoves ~ minMoves+4)인 판을 고름. 탐색 한도를 넘는(너무 어려운) 판은 버림
+        // 1번 소방차 길은 목표 수 범위(minMoves ~ +4), 2·3번 길도 풀 수 있고 너무 깊지 않은지(1~8수) 확인. 탐색 한도를 넘는 판은 버림
+        const b = blocked(r0);
+        const sol = b >= 1 ? solveCars(N, cars, r0, 25000) : [];
+        const m = sol === null ? -1 : sol.length;
+        let score = m < 0 ? -10 : m === 0 ? -50 : m >= P.minMoves ? 100 + Math.min(m - P.minMoves, 4) : m * 10;
+        for (let k = 1; k < routes.length && score > 0; k++) {
+          const sk = solveCars(N, cars, routes[k].cells, 12000);
+          // 2·3번 길이 탐색 한도를 넘을 만큼 깊으면 '어려운 판'으로 두고, 실제 플레이 중 너무 꼬이면 견인차 안전장치가 처리
+          score += sk === null ? 3 : sk.length >= P.minSub ? 6 : sk.length;
+        }
+        if (score > 0) score += cars.length * .3; // 통과한 판에만 차량 수 가산점
+        if (!best || score > best.score) best = { score, cars: cars.map(c => ({ ...c })), m };
+        if (score >= 100 + (routes.length - 1) * 6 + P.cars * .3 + 2) break;
+      }
+      if (best.score < 0 && P.cars > 6) return generate({ ...P, cars: P.cars - 3 }, routes, performance.now() + 700); // 조건에 맞는 판이 없으면 차를 줄여 다시
+
+      return best.cars;
+    }
+
+    // ───────── 월드 ─────────
+    function clearWorld() {
+      if (!world) return;
+      world.traverse(o => { if (o.isInstancedMesh) o.dispose(); if (o.userData.own) o.material.dispose(); });
+      scene.remove(world); world = null;
+    }
+    function buildWorld() {
+      const { N, half, h } = S, B = new Batch(), LEN = 95;
+      B.add('box', 'road', 0, .01, 0, 2 * h, .02, 2 * h);
+      B.add('box', 'road', 0, .01, -(h + LEN) / 2, 2 * h, .02, LEN - h);
+      B.add('box', 'road', 0, .01, (h + LEN) / 2, 2 * h, .02, LEN - h);
+      B.add('box', 'road', (h + LEN) / 2, .01, 0, LEN - h, .02, 2 * h);
+      B.add('box', 'road', -(h + LEN) / 2, .01, 0, LEN - h, .02, 2 * h);
+      for (const a of [{ t: [0, -1], u0: h }, { t: [0, 1], u0: h }, { t: [1, 0], u0: h + D }, { t: [-1, 0], u0: h + D }]) {
+        const right = [-a.t[1], a.t[0]];
+        for (const s of [1, -1]) { const n = [right[0] * s, right[1] * s]; span(B, { ox: n[0] * h, oz: n[1] * h, tx: a.t[0], tz: a.t[1], nx: n[0], nz: n[1] }, a.u0, LEN); }
+      }
+      for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) B.add('box', 'tile', S.cx(i), .035, S.cz(j), CELL - .14, .03, CELL - .14);
+      const bw = .32, bo = half + bw / 2;
+      B.add('box', 'border', 0, .06, -bo, 2 * half + 2 * bw, .06, bw); B.add('box', 'border', 0, .06, bo, 2 * half + 2 * bw, .06, bw);
+      B.add('box', 'border', -bo, .06, 0, bw, .06, 2 * half); B.add('box', 'border', bo, .06, 0, bw, .06, 2 * half);
+      for (const t of [[0, -1], [1, 0], [-1, 0], [0, 1]]) {
+        const lat = [-t[1], t[0]], u = half + 2.4;
+        for (let w = -half + .45; w < half; w += 1.1) B.add('box', 'zebra', t[0] * u + lat[0] * w, .03, t[1] * u + lat[1] * w, t[0] ? 2.8 : .55, .02, t[0] ? .55 : 2.8);
+      }
+      B.build(world);
+    }
+    function buildRoutes() {
+      S.routeGroups = S.routes.map((r, k) => {
+        const g = new THREE.Group();
+        r.cells.forEach((c, idx) => {
+          const nx = r.cells[idx + 1], d = nx ? [nx[0] - c[0], nx[1] - c[1]] : r.dir;
+          const t = part(g, 'box', k === 0 ? M.route : M.routeDim, S.cx(c[0]), .065, S.cz(c[1]), 1.55, .04, 1.55, false); t.userData.tile = true;
+          const a = new THREE.Mesh(GEO.arrow, k === 0 ? M.arrow : M.arrowDim); a.position.set(S.cx(c[0]), .09, S.cz(c[1])); a.scale.set(1.15, 1, 1.15); a.rotation.y = Math.atan2(-d[0], -d[1]); a.userData.arrow = true; g.add(a);
+        });
+        world.add(g); return g;
+      });
+    }
+    function setRouteActive(k) {
+      S.routeGroups.forEach((g, i) => g.traverse(o => { if (!o.isMesh) return; if (o.userData.tile) o.material = i === k ? M.route : M.routeDim; if (o.userData.arrow) o.material = i === k ? M.arrow : M.arrowDim; }));
+    }
+    function placeCarMesh(car) {
+      const ox = car.axis === 'h' ? car.i + (car.len - 1) / 2 : car.i, oz = car.axis === 'v' ? car.j + (car.len - 1) / 2 : car.j;
+      return new V3(S.cx(ox), 0, S.cz(oz));
+    }
+    function buildCars(list) {
+      S.cars = list.map((c, id) => {
+        const car = { ...c, id, illegal: false, gone: false, busy: false };
+        const g = new THREE.Group(), body = makeCar(c.len);
+        body.rotation.y = Math.random() < .5 ? Math.PI : 0; g.add(body);
+        g.rotation.y = c.axis === 'h' ? Math.PI / 2 : 0;
+        g.position.copy(placeCarMesh(car)); g.userData.car = car;
+        car.mesh = g; world.add(g); mark(car, id);
+        return car;
+      });
+      const n = Math.max(1, Math.round(S.cars.length * ILLEGAL_RATE));
+      for (const car of shuffle([...S.cars]).slice(0, n)) {
+        car.illegal = true;
+        const L = car.len * CELL - .25, W2 = 2.42, t = .24;
+        for (const [x, z, sx, sz] of [[0, -L / 2, W2, t], [0, L / 2, W2, t], [-W2 / 2, 0, t, L], [W2 / 2, 0, t, L]]) part(car.mesh, 'box', M.illegal, x, .08, z, sx, .05, sz, false);
+      }
+    }
+    function buildPuzzle(idx) {
+      clearWorld();
+      const P = PUZZLES[idx], N = P.N, half = N * CELL / 2;
+      S = { idx, P, N, half, h: half + 1, grid: new Int16Array(N * N).fill(-1), active: 0, passing: false, chatT: rnd(2, 4) };
+      S.cx = i => (i - (N - 1) / 2) * CELL; S.cz = j => (j - (N - 1) / 2) * CELL;
+      world = new THREE.Group(); scene.add(world);
+      S.routes = genRoutes(N, P.trucks);
+      buildWorld(); buildRoutes();
+      buildCars(generate(P, S.routes));
+      const sd = half + TL / 2 + .6;
+      S.trucks = S.routes.map((r, k) => {
+        const t = truckPool[k], [dx, dz] = r.dir; t.visible = true;
+        r.slot = new V3(dx ? -dx * sd : S.cx(r.lane), 0, dz ? -dz * sd : S.cz(r.lane));
+        t.position.copy(r.slot); t.rotation.set(0, Math.atan2(-dx, -dz), 0); return t;
+      });
+      // 탑뷰가 모든 대기 소방차를 담도록 범위 계산
+      const ext = side => S.routes.some(r => r.side === side) ? half + TL + 1.6 : half + 2;
+      S.view = { x0: -ext('W'), x1: ext('E'), z0: -ext('N'), z1: ext('S') };
+      truckPool.forEach((t, k) => { if (k >= S.routes.length) t.visible = false; });
+    }
+
+    // ───────── 경로 이동 ─────────
+    function makeRoute(pts, r) {
+      const P = pts.map(p => new V3(p[0], 0, p[1])), f = [P[0]];
+      for (let i = 1; i < P.length - 1; i++) {
+        const a = P[i].clone().sub(f[f.length - 1]).normalize(), b = P[i + 1].clone().sub(P[i]).normalize();
+        if (a.dot(b) < .999) f.push(P[i]);
+      }
+      f.push(P[P.length - 1]);
+      const curve = new THREE.CurvePath(); let cur = f[0].clone();
+      for (let i = 1; i < f.length - 1; i++) {
+        const A = f[i - 1], Bp = f[i], C = f[i + 1], rr = Math.min(r, A.distanceTo(Bp) * .45, Bp.distanceTo(C) * .45);
+        const p1 = Bp.clone().add(A.clone().sub(Bp).normalize().multiplyScalar(rr)), p2 = Bp.clone().add(C.clone().sub(Bp).normalize().multiplyScalar(rr));
+        if (cur.distanceTo(p1) > .01) curve.add(new THREE.LineCurve3(cur.clone(), p1));
+        curve.add(new THREE.QuadraticBezierCurve3(p1, Bp.clone(), p2)); cur = p2;
+      }
+      curve.add(new THREE.LineCurve3(cur, f[f.length - 1].clone()));
+      return { curve, len: curve.getLength() };
+    }
+    function place(truck, route, s) {
+      const u = Math.min(1, Math.max(0, s / route.len));
+      truck.position.copy(route.curve.getPointAt(u));
+      const t = route.curve.getTangentAt(u);
+      truck.rotation.set(0, Math.atan2(-t.x, -t.z), 0);
+    }
+    function addMover(m) { m.s = 0; m.v ??= 2; (m.events ||= []).forEach(e => e.done = false); place(m.truck, m.route, 0); movers.push(m); return m; }
+    function stepMovers(dt) {
+      for (let i = movers.length - 1; i >= 0; i--) {
+        const m = movers[i], rem = m.route.len - m.s;
+        let v = Math.min(m.vmax, m.v + 10 * dt);
+        if (m.decel) v = Math.min(v, Math.sqrt(2 * 8 * Math.max(rem, 0)) + .6);
+        m.v = v; m.s = Math.min(m.route.len, m.s + v * dt);
+        place(m.truck, m.route, m.s);
+        for (const e of m.events) if (!e.done && m.route.len - m.s <= e.rem) { e.done = true; e.fn(); }
+        if (m.s >= m.route.len) { movers.splice(i, 1); m.onEnd && m.onEnd(); }
+      }
+    }
+
+    // ───────── 카메라: 3인칭 추격 ↔ 탑뷰 ─────────
+    const qTop = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0, 'YXZ'));
+    const CHASE_OFF = new V3(0, 5.4, 14.5), CHASE_LOOK = new V3(0, 2, -16), UP = new V3(0, 1, 0), mLook = new THREE.Matrix4(), qF = new THREE.Quaternion();
+    let followYaw = 0;
+    const angDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+    function camTarget(m) {
+      if (m === 'top') {
+        const tv = Math.tan(30 * Math.PI / 180), asp = innerWidth / innerHeight;
+        const v = S.view, zc = (v.z0 + v.z1) / 2, xc = (v.x0 + v.x1) / 2;
+        const hv = (v.z1 - v.z0) / 2 * (innerWidth < 640 ? 1.45 : 1.3), hh = (v.x1 - v.x0) / 2 * 1.06;
+        return { p: new V3(xc, Math.max(hv / tv, hh / (tv * asp)), zc), q: qTop };
+      }
+      const tr = camFocus;
+      qF.setFromAxisAngle(UP, followYaw);
+      const turn = Math.min(1, Math.abs(angDiff(followYaw, tr.rotation.y)) / (Math.PI / 3));
+      const off = CHASE_OFF.clone(); off.z *= 1 - .45 * turn; off.y *= 1 - .15 * turn;
+      const p = off.applyQuaternion(qF).add(tr.position), look = CHASE_LOOK.clone().applyQuaternion(qF).add(tr.position);
+      return { p, q: new THREE.Quaternion().setFromRotationMatrix(mLook.lookAt(p, look, UP)) };
+    }
+    function setCam(m, dur, focus) { if (focus) camFocus = focus; followYaw = camFocus.rotation.y; camTrans = dur ? { p: cam.position.clone(), q: cam.quaternion.clone(), t: 0, dur } : null; camMode = m; }
+
+    // ───────── 사운드 (칩튠 합성음) ─────────
+    let AC = null, sound = true, siren = null;
+    const ac = () => { try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (e) {} return AC; };
+    function tone(f, dur, type = 'square', vol = .08, f2, delay = 0) {
+      const a = AC; if (!a || !sound) return; const t0 = a.currentTime + delay;
+      const o = a.createOscillator(), g = a.createGain(); o.type = type; o.frequency.setValueAtTime(f, t0);
+      if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+      g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
+      o.connect(g).connect(a.destination); o.start(t0); o.stop(t0 + dur + .02);
+    }
+    function noise(dur, vol = .3, lp = 900) {
+      const a = AC; if (!a || !sound) return;
+      const b = a.createBuffer(1, Math.floor(a.sampleRate * dur), a.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+      const s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+      s.buffer = b; f.type = 'lowpass'; f.frequency.value = lp; g.gain.value = vol; s.connect(f).connect(g).connect(a.destination); s.start();
+    }
+    const sfx = {
+      slide: () => tone(330, .07, 'square', .05, 220),
+      bump: () => tone(120, .1, 'square', .07, 80),
+      mega: () => { for (let k = 0; k < 3; k++) tone(520, .16, 'sawtooth', .06, 420, k * .2); },
+      smash: () => { noise(.45, .4, 1000); tone(90, .4, 'square', .12, 40); },
+      go: () => [523, 659, 784].forEach((f, k) => tone(f, .14, 'square', .07, null, k * .08)),
+      win: () => [523, 659, 784, 1046, 784, 1046].forEach((f, k) => tone(f, .16, 'square', .07, null, k * .1)),
+      fail: () => [392, 330, 262, 196].forEach((f, k) => tone(f, .25, 'triangle', .1, null, k * .18)),
+    };
+    function sirenOn(on) {
+      if (on && !siren && AC && sound) {
+        const o = AC.createOscillator(), lfo = AC.createOscillator(), lg = AC.createGain(), f = AC.createBiquadFilter(), g = AC.createGain();
+        o.type = 'square'; o.frequency.value = 760; lfo.type = 'sine'; lfo.frequency.value = .38; lg.gain.value = 280; lfo.connect(lg).connect(o.frequency);
+        f.type = 'lowpass'; f.frequency.value = 1400; g.gain.value = 0; g.gain.setTargetAtTime(.025, AC.currentTime, .2);
+        o.connect(f).connect(g).connect(AC.destination); o.start(); lfo.start(); siren = { o, lfo, g };
+      } else if (!on && siren) {
+        const s = siren; siren = null; s.g.gain.setTargetAtTime(0, AC.currentTime, .12);
+        setTimeout(() => { try { s.o.stop(); s.lfo.stop(); } catch (e) {} }, 600);
+      }
+    }
+    document.addEventListener('visibilitychange', () => { if (!AC) return; document.hidden ? AC.suspend() : AC.resume(); });
+    window.addEventListener('pagehide', () => { sirenOn(false); if (AC) AC.close(); });
+
+    // ───────── HUD ─────────
+    const fmt = t => { const m = Math.floor(t / 60), s = t - m * 60; return String(m).padStart(2, '0') + ':' + s.toFixed(2).padStart(5, '0'); };
+    const truckSvg = '<svg viewBox="0 0 15 9" shape-rendering="crispEdges"><rect x="0" y="1" width="10" height="6" fill="#e8382f"/><rect x="10" y="3" width="4" height="4" fill="#e8382f"/><rect x="11" y="3" width="2" height="2" fill="#2b3a55"/><rect x="0" y="4" width="14" height="1" fill="#fff"/><rect x="2" y="7" width="2" height="2" fill="#1b1530"/><rect x="10" y="7" width="2" height="2" fill="#1b1530"/><rect x="1" y="0" width="7" height="1" fill="#d6d2dc"/></svg>';
+    let toastT = 0;
+    function toast(big, small = '', ms = 1400) {
+      const t = $('toast'); t.innerHTML = `<b>${big}</b>${small ? `<small>${small}</small>` : ''}`; t.classList.add('on');
+      clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms);
+    }
+    function updateHUD() {
+      if (!S) return;
+      const P = S.P;
+      $('tierN').textContent = TIERS[P.tier].name;
+      $('pzN').textContent = String(S.idx + 1).padStart(2, '0') + '/' + String(PUZZLES.length).padStart(2, '0');
+      $('dots').innerHTML = TIERS[P.tier].cars.map((_, k) => k).map(k => `<i class="${k < P.k ? 'done' : k === P.k ? 'on' : ''}"></i>`).join('');
+      $('trucks').innerHTML = S.routes.map((_, k) => `<span class="${k < S.active ? 'done' : k === S.active ? 'on' : ''}">${truckSvg}</span>`).join('');
+      $('mv').textContent = run.moves;
+      $('cMega').textContent = run.items.mega; $('cForce').textContent = run.items.force;
+      $('bMega').disabled = run.items.mega <= 0; $('bForce').disabled = run.items.force <= 0;
+    }
+    function updateGauge() {
+      const r = Math.max(0, run.left / S.P.time);
+      $('fill').style.width = (Math.ceil(r * 40) / 40 * 100) + '%';
+      $('gT').textContent = Math.ceil(Math.max(0, run.left));
+      $('gauge').classList.toggle('low', r < .25);
+      $('clk').textContent = fmt(run.total + run.pz);
+    }
+    function card(html, buttons) {
+      const ov = $('overlay');
+      ov.innerHTML = `<div class="card">${html}<div class="btns">${buttons.map((b, i) => `<button class="btn ${b.pri ? 'pri' : ''}" data-i="${i}">${b.label}</button>`).join('')}</div></div>`;
+      ov.classList.add('on');
+      ov.querySelectorAll('button').forEach(el => el.onclick = () => { ac(); ov.classList.remove('on'); buttons[+el.dataset.i].on(); });
+      const p = ov.querySelector('.pri'); if (p) p.focus({ preventScroll: true });
+    }
+    const fadeOut = cb => { $('fade').classList.add('on'); setTimeout(cb, 430); };
+    const fadeIn = () => setTimeout(() => $('fade').classList.remove('on'), 60);
+
+    // 말풍선: 화면 위로 서서히 올라감
+    const tmp = new V3();
+    function bubble(text, pos, cls = '') {
+      tmp.copy(pos); tmp.y += 2.4; tmp.project(sc.camera);
+      if (tmp.z > 1) return;
+      const b = document.createElement('div'); b.className = 'bub ' + cls; b.textContent = text;
+      b.style.left = Math.max(70, Math.min(innerWidth - 70, (tmp.x + 1) / 2 * innerWidth)) + 'px';
+      b.style.top = Math.max(150, (1 - tmp.y) / 2 * innerHeight) + 'px';
+      $('bubbles').appendChild(b); setTimeout(() => b.remove(), 3100);
+    }
+    const plate = () => `${ri(10, 399)}${pick(PLATE_CH)} ${ri(1000, 9999)}`;
+
+    // ───────── 게임 흐름 ─────────
+    function intro() {
+      setMode('intro'); sirenOn(false); movers.length = 0;
+      card(`<h1>골든타임 로드</h1>
+        <p class="lead">사거리에 엉킨 차를 앞뒤로 밀어 <b class="m">소방차의 길</b>을 여세요. ${PUZZLES.length}개의 사거리를 골든타임 안에!</p>
+        <ol class="how">
+          <li><span><b>차를 끌거나 탭</b>하면 앞뒤로 밀립니다. 차는 <b>사거리 사각형 밖으로 나갈 수 없어요.</b></span></li>
+          <li><span>바닥의 <b class="m">민트색 길</b>이 모두 비면 소방차가 직진해 지나갑니다. 소방대응 2·3단계는 여러 골목에서 소방차가 들어와요!</span></li>
+          <li><span><b class="o">주황 테두리</b> 차량은 불법 주정차. <b>확성기</b>로 차주를 부르거나, <b>강제처분</b>을 누르고 한 대를 골라 부술 수 있어요.</span></li>
+          <li><span>단계가 오를수록 게이지가 빨리 줄어요. ${PUZZLES.length}문제를 푼 시간이 랭킹에 올라갑니다.</span></li>
+        </ol>`,
+        [{ label: '출동!', pri: true, on: startRun }]);
+    }
+    function startRun() {
+      Object.assign(run, { idx: 0, items: { ...ITEMS }, total: 0, pz: 0, ranked: true, moves: 0 });
+      loadPuzzle(0);
+    }
+    function loadPuzzle(idx) {
+      setMode('load'); inputLock = false;
+      fadeOut(() => {
+        movers.length = 0; tweens.length = 0; $('bubbles').innerHTML = '';
+        run.idx = idx; run.pz = 0; run.left = PUZZLES[idx].time; run.itemsAtStart = { ...run.items };
+        buildPuzzle(idx); updateHUD(); updateGauge();
+        // 골목 끝 근처에서 페이드인 → 짧게 진입 → 탑뷰
+        S.trucks.forEach((t, k) => { const r = S.routes[k];
+          addMover({ truck: t, route: makeRoute([[r.slot.x - r.dir[0] * 26, r.slot.z - r.dir[1] * 26], [r.slot.x, r.slot.z]], 1), v: 9, vmax: 13, decel: true,
+            onEnd: k === 0 ? enterPuzzle : null }); });
+        setMode('approach'); setCam('chase', 0, S.trucks[0]);
+        ac(); sirenOn(true); fadeIn();
+        const P = S.P;
+        setTimeout(() => P.k === 0 ? toast(TIERS[P.tier].name, TIERS[P.tier].sub, 1700) : toast('사거리 ' + String(idx + 1).padStart(2, '0'), TIERS[P.tier].name, 1200), 350);
+      });
+    }
+    function enterPuzzle() {
+      setMode('puzzle'); setCam('top', .9);
+      setTimeout(() => sirenOn(false), 700);
+      setRouteActive(0); updateHUD();
+      setTimeout(checkRoute, 950);
+    }
+    function checkRoute() {
+      updateHUD();
+      if (mode !== 'puzzle' || S.passing) return;
+      const r = S.routes[S.active];
+      if (r.cells.every(([i, j]) => free(i, j))) { S.passing = true; setTimeout(() => truckGo(S.active), 250); }
+    }
+    function truckGo(k) {
+      setTargeting(false);
+      const r = S.routes[k], t = S.trucks[k], last = k === S.routes.length - 1;
+      sfx.go(); sirenOn(true); toast(last ? '길이 열렸다!' : '출동!', last ? '' : '다음 소방차의 길을 여세요', 1000);
+      world.remove(S.routeGroups[k]);
+      const e = r.cells[r.cells.length - 1], far = last ? 48 : 40;
+      const pts = [[t.position.x, t.position.z], ...r.cells.map(c => [S.cx(c[0]), S.cz(c[1])]), [S.cx(e[0]) + r.dir[0] * far, S.cz(e[1]) + r.dir[1] * far]];
+      const events = last ? [{ rem: 17, fn: finishPuzzle }] : [{ rem: 34, fn: () => { S.active = k + 1; S.passing = false; setRouteActive(S.active); sirenOn(false); updateHUD(); towIfStuck(); checkRoute(); } }];
+      addMover({ truck: t, route: makeRoute(pts, CELL * 1.1), v: 3, vmax: 15, decel: false, events, onEnd: () => { if (!last) t.visible = false; } });
+      if (last) { setMode('exit'); setTimeout(() => setCam('chase', 1.1, t), 150); }
+    }
+    function finishPuzzle() {
+      run.total += run.pz; run.pz = 0;
+      if (run.idx < PUZZLES.length - 1) loadPuzzle(run.idx + 1);
+      else fadeOut(() => { movers.length = 0; sirenOn(false); fadeIn(); victory(); });
+    }
+    function fail() {
+      setTargeting(false);
+      setMode('fail'); sirenOn(false); sfx.fail(); inputLock = false;
+      card(`<div class="k">STAGE ${String(run.idx + 1).padStart(2, '0')} · ${TIERS[S.P.tier].name}</div><h2>골든타임 내에 도착하지 못했어요.</h2>
+        <p>차 한 대가 비켜 주지 않으면, 소방차는 그 자리에서 멈춥니다.</p>`,
+        [{ label: '처음부터 다시 (랭킹 도전)', pri: true, on: startRun },
+         { label: '이 사거리부터 이어서 (연습 기록)', on: () => { run.ranked = false; run.items = { ...run.itemsAtStart }; loadPuzzle(run.idx); } }]);
+    }
+    function victory() {
+      setMode('clear'); sfx.win();
+      const t = run.total;
+      let records = [];
+      try { records = JSON.parse(localStorage.getItem('gtr-records') || '[]'); } catch (e) {}
+      if (run.ranked) { records.push({ t, d: Date.now() }); try { localStorage.setItem('gtr-records', JSON.stringify(records.slice(-20))); } catch (e) {} }
+      // 가상 사용자 기록 (항상 같은 값이 나오도록 고정 시드)
+      let seed = 20261126; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const rows = FAKE_NAMES.map(n => ({ n, t: 120 + Math.pow(rand(), 1.3) * 360 }));
+      records.forEach(r => rows.push({ n: '나', t: r.t, me: run.ranked && r.t === t, mine: true }));
+      if (!run.ranked) rows.push({ n: '나 (연습)', t, me: true, mine: true });
+      rows.sort((a, b) => a.t - b.t);
+      const myRank = rows.findIndex(r => r.me) + 1;
+      const list = rows.map((r, i) => `<div class="${r.me ? 'me' : ''} ${i < 3 ? 'top' : ''}"><span class="n">${i + 1}</span><span>${r.n}</span><span class="t">${fmt(r.t)}</span></div>`).join('');
+      card(`<div class="k">${PUZZLES.length} / ${PUZZLES.length} CLEAR</div><h2>골든타임을 지켰습니다!</h2>
+        <div class="big">${fmt(t)}</div>
+        <p>${run.ranked ? `전체 ${rows.length}명 중 <b>${myRank}위</b>` : '이어하기를 사용해 연습 기록으로 표시됩니다.'} · 총 이동 ${run.moves}회</p>
+        <div class="rank" id="rankList">${list}</div>
+        <p class="note">게임 속 차들은 손가락 한 번에 비켜 줬습니다. 실제 골목에서는 차주를 찾고 기다리는 사이에도 골든타임이 흘러갑니다. 랭킹의 다른 이름들은 예시용 가상 기록입니다.</p>`,
+        [{ label: '다시 도전', pri: true, on: startRun }]);
+      setTimeout(() => { const me = document.querySelector('#rankList .me'); if (me) me.scrollIntoView({ block: 'center' }); }, 60);
+    }
+
+    // ───────── 차 이동 ─────────
+    function moveCar(car, d, fromPos, byPlayer = true) {
+      const start = fromPos ? fromPos.clone() : car.mesh.position.clone();
+      if (d !== 0) { mark(car, -1); car.axis === 'h' ? car.i += d : car.j += d; mark(car, car.id); }
+      const end = placeCarMesh(car), dur = .1 + Math.min(.25, start.distanceTo(end) * .025); let t = 0;
+      car.busy = true;
+      tweens.push({ update(dt) { t += dt; const a = Math.min(1, t / dur); car.mesh.position.lerpVectors(start, end, 1 - (1 - a) * (1 - a)); if (a >= 1) { car.busy = false; return true; } } });
+      if (d !== 0) {
+        sfx.slide();
+        if (byPlayer) { run.moves++; if (Math.random() < (car.illegal ? .45 : .15)) bubble(pick(car.illegal ? TALK_ILLEGAL : TALK_NORMAL), end, car.illegal ? 'ill' : ''); }
+        setTimeout(checkRoute, dur * 1000);
+      } else if (fromPos) sfx.bump();
+    }
+    function bump(car, dir) {
+      const base = car.mesh.position.clone(), ax = car.axis === 'h' ? new V3(dir, 0, 0) : new V3(0, 0, dir); let t = 0;
+      car.busy = true; sfx.bump();
+      tweens.push({ update(dt) { t += dt; const a = t / .22; if (a >= 1) { car.mesh.position.copy(base); car.busy = false; return true; } car.mesh.position.copy(base).addScaledVector(ax, Math.sin(a * Math.PI) * .45); } });
+    }
+    function puff(p) {
+      for (let k = 0; k < 7; k++) {
+        const mat = M.puff.clone(), m = new THREE.Mesh(GEO.ball, mat); m.userData.own = true;
+        m.position.copy(p).add(new V3(rnd(-1.5, 1.5), rnd(.5, 1.8), rnd(-1.5, 1.5))); world.add(m);
+        const s0 = rnd(.6, 1.2); let t = 0;
+        tweens.push({ update(dt) { t += dt; const a = t / .6; m.scale.setScalar(s0 + a * 2.6); mat.opacity = .9 * (1 - a); if (a >= 1) { world && world.remove(m); mat.dispose(); return true; } } });
+      }
+    }
+    function blast(car) {
+      if (car.gone) return;
+      car.gone = car.busy = true; mark(car, -1);
+      const ang = Math.atan2(car.mesh.position.z - 3, car.mesh.position.x) + rnd(-.5, .5), vel = new V3(Math.cos(ang) * rnd(16, 24), rnd(10, 15), Math.sin(ang) * rnd(16, 24)), spin = new V3(rnd(-8, 8), rnd(-6, 6), rnd(-8, 8)); let t = 0;
+      puff(car.mesh.position); sfx.smash(); shake = Math.max(shake, .5);
+      tweens.push({ update(dt) {
+        t += dt; vel.y -= 22 * dt; car.mesh.position.addScaledVector(vel, dt);
+        car.mesh.rotation.x += spin.x * dt; car.mesh.rotation.y += spin.y * dt; car.mesh.rotation.z += spin.z * dt;
+        if (t > 2.2) { world && world.remove(car.mesh); return true; }
+      } });
+    }
+
+    // 안전장치: 다음 소방차 길이 플레이 도중 너무 꼬여 풀기 어려워졌으면 견인차가 막은 차를 한 대씩 치움
+    function towIfStuck() {
+      const cells = S.routes[S.active].cells, towed = [];
+      for (let n = 0; n < 6; n++) {
+        if (solveCars(S.N, liveCars(), cells, 20000)) break;
+        const c = liveCars().find(c => cellsOf(c).some(([i, j]) => cells.some(r => r[0] === i && r[1] === j)));
+        if (!c) break;
+        c.gone = true; mark(c, -1); towed.push(c);
+      }
+      towed.forEach((c, i) => setTimeout(() => {
+        bubble(i === 0 ? '견인차 출동! 길을 막은 차를 옮깁니다' : pick(TALK_SMASH), c.mesh.position, i === 0 ? 'shout' : 'ill');
+        const g = c.mesh, v0 = g.position.y; let t = 0;
+        tweens.push({ update(dt) { t += dt; g.position.y = v0 + t * t * 14; g.rotation.y += dt * 4; if (t > 1.2) { world && world.remove(g); return true; } } });
+      }, 300 + i * 250));
+    }
+
+    // ───────── 아이템 ─────────
+    function liveCars() { return S.cars.filter(c => !c.gone); }
+    function useMega() {
+      if (mode !== 'puzzle' || camTrans || inputLock || S.passing || run.items.mega <= 0) return;
+      ac(); run.items.mega--; updateHUD(); sfx.mega(); inputLock = true;
+      const live = liveCars();
+      const blockers = live.filter(c => cellsOf(c).some(([i, j]) => S.routes[S.active].cells.some(r => r[0] === i && r[1] === j)));
+      shuffle(blockers.length ? blockers : live).slice(0, 3).forEach((c, i) => setTimeout(() => bubble(`${plate()} 차주님! 차 빼주세요!`, c.mesh.position, 'shout'), i * 260));
+      setTimeout(() => {
+        const sol = solveCars(S.N, live, S.routes[S.active].cells, 30000);
+        let steps = [];
+        if (sol && sol.length) steps = sol.slice(0, 3).map(([k, np]) => [live[k], np]);
+        else for (const c of blockers) { const r = slideRange(c); if (r.pos || r.neg) { steps.push([c, (c.axis === 'h' ? c.i : c.j) + (r.pos >= r.neg ? r.pos : -r.neg)]); if (steps.length >= 2) break; } }
+        steps.forEach(([c, np], n) => setTimeout(() => {
+          if (c.gone) return;
+          const d = np - (c.axis === 'h' ? c.i : c.j), r = slideRange(c);
+          if (d === 0 || d > r.pos || -d > r.neg) return;
+          moveCar(c, d, null, false); if (n === 0 || Math.random() < .5) bubble(pick(TALK_REPLY), placeCarMesh(c), 'reply');
+        }, n * 480));
+        setTimeout(() => { inputLock = false; checkRoute(); }, steps.length * 480 + 250);
+      }, 700);
+    }
+    // 강제처분: 버튼을 누르면 조준 모드 → 주황 테두리 차량 한 대를 골라 부숨 (다시 누르면 취소)
+    let targeting = false;
+    function setTargeting(on) { targeting = on; document.body.classList.toggle('target', on); $('bForce').classList.toggle('arm', on); }
+    function useForce() {
+      if (targeting) { setTargeting(false); return; }
+      if (mode !== 'puzzle' || camTrans || inputLock || S.passing || run.items.force <= 0) return;
+      if (!liveCars().some(c => c.illegal)) { toast('불법 주정차 없음', '부술 차량이 남아 있지 않아요', 1200); return; }
+      ac(); setTargeting(true); sfx.bump();
+    }
+    function forceOn(car) {
+      if (!car) return;
+      if (!car.illegal) { bubble('저는 불법 주정차가 아니에요!', car.mesh.position, ''); sfx.bump(); return; }
+      setTargeting(false); run.items.force--; updateHUD();
+      const p = car.mesh.position.clone(); blast(car); bubble(pick(TALK_SMASH), p, 'ill');
+      toast('강제처분!', '', 800);
+      setTimeout(checkRoute, 300);
+    }
+
+    // ───────── 입력: 끌기 / 탭 ─────────
+    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new V3(0, 1, 0), -.9), hit = new V3();
+    function rayAt(e) { const r = sc.canvas.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, sc.camera); }
+    function groundAt(e) { rayAt(e); return ray.ray.intersectPlane(plane, hit) ? hit.clone() : null; }
+    function pickAt(e) {
+      rayAt(e);
+      const hits = ray.intersectObjects(liveCars().map(c => c.mesh), true);
+      if (hits.length) { let o = hits[0].object; while (o && !o.userData.car) o = o.parent; if (o) return o.userData.car; }
+      if (ray.ray.intersectPlane(plane, hit)) {
+        const i = Math.round(hit.x / CELL + (S.N - 1) / 2), j = Math.round(hit.z / CELL + (S.N - 1) / 2);
+        if (i >= 0 && j >= 0 && i < S.N && j < S.N) { const id = S.grid[j * S.N + i]; if (id >= 0) return S.cars[id]; }
+      }
+      return null;
+    }
+    let drag = null;
+    function bindInput() {
+      const cv = sc.canvas;
+      cv.addEventListener('pointerdown', e => {
+        if (mode !== 'puzzle' || camTrans || inputLock || S.passing || drag) return;
+        if (targeting) { const c = pickAt(e); if (c && !c.busy) forceOn(c); return; }
+        const car = pickAt(e), g = groundAt(e); if (!car || car.busy || !g) return;
+        try { cv.setPointerCapture(e.pointerId); } catch (er) {}
+        drag = { car, id: e.pointerId, sx: e.clientX, sy: e.clientY, g0: g, base: car.mesh.position.clone(), range: slideRange(car), off: 0, moved: false };
+      });
+      cv.addEventListener('pointermove', e => {
+        if (!drag || e.pointerId !== drag.id) return;
+        if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 8) drag.moved = true;
+        const g = groundAt(e); if (!g) return;
+        const raw = (drag.car.axis === 'h' ? g.x - drag.g0.x : g.z - drag.g0.z) / CELL;
+        drag.off = Math.max(-drag.range.neg - .15, Math.min(drag.range.pos + .15, raw));
+        drag.car.mesh.position.copy(drag.base);
+        drag.car.axis === 'h' ? drag.car.mesh.position.x += drag.off * CELL : drag.car.mesh.position.z += drag.off * CELL;
+      });
+      const end = e => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const { car, range } = drag; let d;
+        if (!drag.moved) { // 탭: 누른 쪽 방향으로 끝까지
+          const g = groundAt(e) || drag.g0, c = car.mesh.position;
+          let dir = (car.axis === 'h' ? g.x - c.x : g.z - c.z) >= 0 ? 1 : -1;
+          d = dir > 0 ? range.pos : -range.neg;
+          if (d === 0) { dir = -dir; d = dir > 0 ? range.pos : -range.neg; }
+          if (d === 0) { bump(car, dir); drag = null; return; }
+        } else d = Math.max(-range.neg, Math.min(range.pos, Math.round(drag.off)));
+        const from = car.mesh.position.clone(); drag = null;
+        moveCar(car, d, from, true);
+      };
+      cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+    }
+    sc.canvas ? bindInput() : sc.addEventListener('render-target-loaded', bindInput);
+    $('bMega').addEventListener('click', useMega);
+    $('bForce').addEventListener('click', useForce);
+    $('snd').addEventListener('click', () => { sound = !sound; $('snd').classList.toggle('off', !sound); if (!sound) sirenOn(false); else { ac(); if (['approach', 'exit'].includes(mode)) sirenOn(true); } });
+
+    // ───────── 매 프레임 ─────────
+    const focus = new V3(), tv = new V3();
+    this.step = dt => {
+      time += dt;
+      for (let i = tweens.length - 1; i >= 0; i--) if (tweens[i].update(dt)) tweens.splice(i, 1);
+      stepMovers(dt);
+      if (!S) return;
+      if (mode === 'puzzle' && !camTrans && !S.passing) {
+        run.left -= dt; run.pz += dt; updateGauge();
+        if (run.left <= 0) { fail(); return; }
+        if ((S.chatT -= dt) <= 0) { // 차에서 올라오는 혼잣말
+          S.chatT = rnd(3.5, 6.5);
+          const live = liveCars(), ill = live.filter(c => c.illegal && !c.busy);
+          const c = ill.length && Math.random() < .75 ? pick(ill) : pick(live);
+          if (c) bubble(pick(c.illegal ? TALK_ILLEGAL : TALK_NORMAL), c.mesh.position, c.illegal ? 'ill' : '');
+        }
+      }
+      const blink = Math.sin(time * 14) > 0;
+      M.lbRed.emissiveIntensity = blink ? 2.4 : .1; M.lbBlue.emissiveIntensity = blink ? .1 : 2.4;
+      M.route.emissiveIntensity = .35 + .3 * Math.sin(time * 5);
+      M.illegal.emissiveIntensity = targeting ? (Math.sin(time * 14) > 0 ? 2.2 : .3) : .6 + .5 * (Math.sin(time * 7) > 0 ? 1 : 0);
+      // 카메라
+      if (!Number.isFinite(followYaw)) followYaw = camFocus.rotation.y || 0;
+      followYaw += angDiff(followYaw, camFocus.rotation.y) * (1 - Math.exp(-dt * 5));
+      const tg = camTarget(camMode);
+      if (camTrans) {
+        camTrans.t += dt; const a = ease(Math.min(1, camTrans.t / camTrans.dur));
+        cam.position.lerpVectors(camTrans.p, tg.p, a); cam.quaternion.slerpQuaternions(camTrans.q, tg.q, a);
+        if (camTrans.t >= camTrans.dur) camTrans = null;
+      } else { cam.position.copy(tg.p); cam.quaternion.copy(tg.q); }
+      if (shake > 0) { cam.position.x += rnd(-1, 1) * shake; cam.position.z += rnd(-1, 1) * shake; shake = Math.max(0, shake - dt * 1.6); }
+      scene.fog.near = Math.max(45, cam.position.y + 18); scene.fog.far = scene.fog.near + 110;
+      if (camMode === 'top') focus.set(0, 0, 3); else { tv.set(0, 0, -14).applyQuaternion(camFocus.quaternion); focus.copy(camFocus.position).add(tv); }
+      sun.target.position.copy(focus); sun.position.copy(focus).add(tv.set(-26, 40, 18));
+    };
+
+    // 자체 게임 루프: A-Frame 씬이 일시정지된 환경(미리보기 창 등)에서도 항상 돌아가게
+    let last = performance.now();
+    const loop = now => {
+      const d = (now - last) / 1000; last = now;
+      if (d > 0) { try { this.step(Math.min(d, .05)); } catch (e) { console.error('[game step]', e); } }
+      if (!sc.isPlaying && sc.renderer && sc.camera) { try { sc.play(); } catch (e) {} if (!sc.isPlaying) sc.renderer.render(scene, sc.camera); }
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+
+    // 시작 화면: 첫 골목을 배경으로
+    buildPuzzle(0);
+    S.trucks.forEach((t, k) => { const r = S.routes[k]; t.position.set(r.slot.x - r.dir[0] * 26, 0, r.slot.z - r.dir[1] * 26); });
+    setCam('chase', 0, S.trucks[0]);
+    intro();
+    window.__game = { generate, genRoutes, get S() { return S; }, get mode() { return mode; }, run, solveCars, moveCar, slideRange, useMega, useForce, loadPuzzle, startRun, PUZZLES, get inputLock() { return inputLock; } };
+  },
+});
+}
+</script>
+</head>
+<body data-mode="intro">
+<div id="top" class="ui">
+  <div id="lvl" class="box"><div class="tier" id="tierN">긴급 출동</div><div class="pz"><span class="pf" id="pzN">01/08</span><span id="dots"></span></div></div>
+  <div id="gauge" class="box"><div class="row"><span>골든타임</span><span class="pf" id="gT">90</span></div><div id="bar"><i id="fill"></i></div></div>
+  <div id="clock" class="box"><div class="k">기록</div><div class="pf" id="clk">00:00.00</div></div>
+  <button id="snd" class="box" aria-label="소리 켜기/끄기"><svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="6" width="3" height="4"/><rect x="4" y="5" width="2" height="6"/><rect x="6" y="3" width="2" height="10"/><rect x="10" y="5" width="1" height="6"/><rect x="12" y="3" width="1" height="10"/><rect x="11" y="4" width="1" height="1"/><rect x="11" y="11" width="1" height="1"/></svg></button>
+</div>
+<div id="sub" class="ui"><div id="trucks" class="box"></div><div id="moves" class="box">이동<span class="pf" id="mv">0</span></div></div>
+<div id="items" class="ui">
+  <button id="bMega" class="item" aria-label="확성기"><svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="1" y="6" width="3" height="4"/><rect x="4" y="5" width="2" height="6"/><rect x="6" y="4" width="2" height="8"/><rect x="8" y="3" width="2" height="10"/><rect x="10" y="2" width="2" height="12"/><rect x="3" y="10" width="2" height="4"/><rect x="13" y="7" width="2" height="2"/><rect x="13" y="3" width="1" height="2"/><rect x="14" y="2" width="1" height="1"/><rect x="13" y="11" width="1" height="2"/><rect x="14" y="13" width="1" height="1"/></svg>확성기<b class="c" id="cMega">0</b></button>
+  <button id="bForce" class="item" aria-label="강제처분"><svg viewBox="0 0 16 16" shape-rendering="crispEdges" fill="currentColor"><rect x="2" y="2" width="9" height="5"/><rect x="11" y="3" width="2" height="3"/><rect x="6" y="7" width="2" height="2"/><rect x="7" y="9" width="2" height="2"/><rect x="8" y="11" width="2" height="2"/><rect x="9" y="13" width="2" height="2"/></svg>강제처분<b class="c" id="cForce">0</b></button>
+</div>
+<div id="aim" class="ui">부술 주황 테두리 차량을 누르세요 · 강제처분을 다시 누르면 취소</div>
+<div id="bubbles"></div>
+<div id="toast" class="ui"></div>
+<div id="overlay"></div>
+<div id="fade"><span>NEXT CROSSROAD...</span></div>
+<a-scene game vr-mode-ui="enabled:false" shadow="type:pcf" light="defaultLightsEnabled:false" loading-screen="enabled:false" device-orientation-permission-ui="enabled:false" renderer="antialias:false; maxCanvasWidth:1920; maxCanvasHeight:1920">
+  <a-entity id="cam" camera="fov:60; near:0.1; far:500"></a-entity>
+</a-scene>
+</body>
+</html>
