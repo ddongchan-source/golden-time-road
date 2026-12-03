@@ -325,7 +325,7 @@ a-scene canvas{touch-action:none}
 #ui{position:fixed;inset:0;z-index:10;pointer-events:none}
 #ui>*{position:absolute}
 #ui button,#ui .gt-choice{pointer-events:auto}
-#hud{left:calc(6 * var(--u));top:calc(6 * var(--u));width:min(calc(150 * var(--u)),calc(100vw - 30 * var(--u)))}
+#hud{left:calc(6 * var(--u));top:calc(6 * var(--u));width:min(calc(150 * var(--u)),calc(100vw - 12 * var(--u) - 16px - 60px))}
 #stage{left:calc(6 * var(--u));top:calc(6 * var(--u) + 21 * var(--u));--px-fill:var(--nes-hud);--px-shade:#1d1e26;color:#fff;padding:calc(2 * var(--u)) calc(3 * var(--u));display:flex;gap:calc(2 * var(--u));align-items:center;font:calc(12px * var(--s))/1 var(--font-num)}
 #stage i{width:calc(2 * var(--u));height:calc(2 * var(--u));background:#5a5c68;display:inline-block}
 #stage i.on{background:var(--nes-yellow)}#stage i.done{background:var(--nes-green)}
@@ -350,6 +350,11 @@ body[data-mode=cine] #tools{display:none}
 #fade span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);white-space:nowrap;color:#fff}
 #loading{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:var(--nes-hud);color:#fff;text-align:center}
 #loading[hidden]{display:none}
+.gt-popup{max-height:calc(100vh - 6 * var(--u));overflow-y:auto}
+.gt-stats__label,.gt-popup__sub,.gt-popup__msg,.gt-bubble{white-space:normal;overflow-wrap:anywhere;min-width:0}
+.gt-stats__value{white-space:nowrap}
+#toast{max-width:min(calc(100vw - 8 * var(--u)),520px)}
+@media (max-width:700px){#toast .gt-title{font-size:22px}#toast .gt-body{font-size:13px}#hud .gt-hud__label{display:none}}
 @media (max-width:700px){#items{gap:calc(2 * var(--u))}#choice{left:calc(3 * var(--u));right:calc(3 * var(--u))}}
 </style>
 <script>
@@ -552,7 +557,7 @@ function prepModel(name, gltf) {
   const geo = mesh.geometry.clone(); // 양자화(정수)된 속성은 실수로 풀고 나서 변환을 굽는다
   for (const k of Object.keys(geo.attributes)) if (geo.attributes[k].normalized || geo.attributes[k].array.constructor !== Float32Array) { const a = geo.attributes[k], f = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) f[i * a.itemSize + c] = a.getComponent(i, c); geo.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize)); }
   geo.applyMatrix4(mesh.matrixWorld);
-  if (VEHICLES.includes(name)) geo.rotateY(Math.PI);
+  if (VEHICLES.includes(name)) { geo.computeBoundingBox(); const b0 = geo.boundingBox; if (b0.max.x - b0.min.x > (b0.max.z - b0.min.z) * 1.15) geo.rotateY(-Math.PI / 2); else geo.rotateY(Math.PI); }
   geo.computeBoundingBox(); const bb = geo.boundingBox;
   geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2); geo.computeBoundingBox(); geo.computeBoundingSphere();
   geo.computeVertexNormals();
@@ -868,9 +873,9 @@ AFRAME.registerComponent('game', {
       // 차
       P.cars.forEach((c, id) => {
         const mine = k === 0 && id === 0, car = { ...c, id, mine, illegal: false, gone: false, busy: false };
-        const name = mine ? 'car_mine' : pick(c.len === 3 ? POOL3 : POOL2), body = model(name, { w: 2.1 });
-        const md = MODELS[name], Lmax = c.len * CELL - .6, sl = md.size.z * body.children[0].scale.x;
-        if (sl > Lmax) body.children[0].scale.multiplyScalar(Lmax / sl); else if (sl < Lmax * .82) body.children[0].scale.z *= Math.min(1.18, Lmax * .9 / sl);
+        const name = mine ? 'car_mine' : pick(c.len === 3 ? POOL3 : POOL2), md = MODELS[name], Lmax = c.len * CELL - .55;
+        const body = model(name, { l: Lmax }), sw = md.size.x * body.children[0].scale.x;
+        if (sw > 2.3) body.children[0].scale.multiplyScalar(2.3 / sw);
         if (!mine && Math.random() < .5) body.rotation.y = Math.PI;
         const g = new THREE.Group(); g.add(body); g.rotation.y = c.axis === 'h' ? Math.PI / 2 : 0;
         car.final = placeCarMesh(car); car.rot0 = g.rotation.y; g.position.copy(car.final); g.userData.car = car;
@@ -923,7 +928,7 @@ AFRAME.registerComponent('game', {
     const poseAt = (p, look) => ({ p: p.clone(), q: new THREE.Quaternion().setFromRotationMatrix(m4.lookAt(p, look, UP)) });
     function topPose() {
       const asp = innerWidth / innerHeight, fov = THREE.MathUtils.degToRad(sc.camera ? sc.camera.fov : 50);
-      const look = new V3(0, 0, (S ? S.zOff : 0) - 1), needW = 50, needH = 34;
+      const look = new V3(0, 0, (S ? S.zOff : 0) - 1), needW = asp < 1 ? 24 : 50, needH = asp < 1 ? 30 : 34;
       const d = Math.max(needH / (2 * Math.tan(fov / 2)), needW / (2 * Math.tan(fov / 2) * asp));
       const dir = new V3(0, 1, .58).normalize(); return poseAt(look.clone().addScaledVector(dir, d), look);
     }
@@ -969,7 +974,7 @@ AFRAME.registerComponent('game', {
 
     // ───────── HUD (골든타임 NES UI) ─────────
     const GT = window.GoldenTimeUI;
-    const fitScale = () => GT.setScale(innerWidth >= 1700 && innerHeight >= 900 ? 2 : 1);
+    const fitScale = () => document.documentElement.style.setProperty('--s', (Math.round(clamp(Math.min(innerWidth / 1500, innerHeight / 860), .55, 1.35) * 20) / 20).toString());
     fitScale(); addEventListener('resize', fitScale);
     GT.mountIcons(document); GT.settings.bind(document);
     const fmt = t => GT.formatTime(Math.max(0, t));
