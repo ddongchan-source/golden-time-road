@@ -348,7 +348,6 @@ body[data-mode=cine] #tools{display:none}
 
 .gt-overlay{z-index:100}
 #title .gt-stats__label{white-space:normal}
-#introVid{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000;z-index:5}
 #fade{position:fixed;inset:0;z-index:150;background:#111;opacity:0;pointer-events:none;transition:opacity .45s steps(5)}
 #fade.on{opacity:1}
 #fade span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);white-space:nowrap;color:#fff}
@@ -567,6 +566,10 @@ const MODELS_LIST = ['truck', 'car_mine', 'car_yellow', 'car_blue', 'taxi', 'van
   'p_lamp', 'p_signal', 'p_sign', 'p_barricade', 'p_cone', 'p_hydrant', 'p_bench', 'p_flowerbed', 'p_tree', 'p_bush', 'p_trash', 'p_aframe',
   'c_ff_a', 'c_ff_b', 'c_barista', 'i_counter', 'i_case', 'i_table', 'fx_flame', 'fx_smoke', 'fx_ruins'];
 const VEHICLES = ['truck', 'car_mine', 'car_yellow', 'car_blue', 'taxi', 'van', 'cargo', 'bus'];
+function smooth(mat) { // 텍스처를 한 단계 흐리게 읽어 잔무늬를 지움 → 블렌더 렌더처럼 맨질맨질한 면
+  mat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n  vec4 sampledDiffuseColor = texture2D( map, vMapUv, 2.2 );\n  diffuseColor *= sampledDiffuseColor;\n#endif'); };
+  mat.customProgramCacheKey = () => 'smooth';
+}
 function prepModel(name, gltf) {
   let mesh = null; gltf.scene.updateMatrixWorld(true); gltf.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
   const geo = mesh.geometry.clone(); // 양자화(정수)된 속성은 실수로 풀고 나서 변환을 굽는다
@@ -576,7 +579,7 @@ function prepModel(name, gltf) {
   geo.computeBoundingBox(); const bb = geo.boundingBox;
   geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2); geo.computeBoundingBox(); geo.computeBoundingSphere();
   geo.computeVertexNormals();
-  const mat = mesh.material; mat.flatShading = false; mat.metalness = 0; mat.roughness = .6; mat.needsUpdate = true; if (mat.map) { mat.map.anisotropy = 16; mat.map.generateMipmaps = true; mat.map.minFilter = THREE.LinearMipmapLinearFilter; }
+  const mat = mesh.material; mat.flatShading = false; mat.metalness = 0; mat.roughness = .88; smooth(mat); mat.needsUpdate = true; if (mat.map) { mat.map.anisotropy = 16; mat.map.generateMipmaps = true; mat.map.minFilter = THREE.LinearMipmapLinearFilter; }
   return { geo, mat, size: geo.boundingBox.getSize(new V3()) };
 }
 
@@ -600,7 +603,7 @@ AFRAME.registerComponent('game', {
     // ───────── 렌더러 + 따뜻한 색 보정 필터 ─────────
     const post = { scene: new THREE.Scene(), cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), rt: null, dark: 0 };
     post.mat = new THREE.ShaderMaterial({
-      uniforms: { t: { value: null }, exposure: { value: .8 }, dark: { value: 0 }, warm: { value: .15 } },
+      uniforms: { t: { value: null }, exposure: { value: .76 }, dark: { value: 0 }, warm: { value: 0 } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
       fragmentShader: `uniform sampler2D t; uniform float exposure, dark, warm; varying vec2 vUv;
         vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14), 0., 1.); }
@@ -610,10 +613,12 @@ AFRAME.registerComponent('game', {
           c = aces(c);
           c = pow(c, vec3(1./2.2));
           float l = dot(c, vec3(.299, .587, .114));
-          c = mix(vec3(l), c, 1.12);                                   // 영상처럼 살짝만
+          c = mix(vec3(l), c, .8);                                     // 블렌더 렌더처럼 채도를 낮춰 차분하게
+          c = mix(vec3(.46, .45, .5), c, .86);                         // 대비를 낮추고 살짝 뿌연 라벤더 그레이로
+          c *= vec3(.98, .975, 1.02);
           c += vec3(.012, .0, .02) * (1. - l) * warm;                 // 그늘에 따뜻한 기운
           vec2 d = vUv - .5; float v = smoothstep(.9, .3, length(d * vec2(1., .9)));
-          c *= mix(.9, 1., v);                                         // 비네팅
+          c *= mix(.95, 1., v);                                        // 비네팅 (약하게)
           c = mix(c, c * vec3(.42, .36, .36) + vec3(.03, .01, 0.), dark); // 연기로 어두워진 하늘
           gl_FragColor = vec4(c, 1.);
         }`,
@@ -642,12 +647,12 @@ AFRAME.registerComponent('game', {
       fragmentShader: 'uniform vec3 top, hor; varying float h; void main(){ gl_FragColor = vec4(mix(hor, top, pow(clamp(h, 0., 1.), .55)), 1.); }' });
     const sky = new THREE.Mesh(new THREE.SphereGeometry(600, 24, 12), skyMat); sky.renderOrder = -1; sky.frustumCulled = false; scene.add(sky);
     scene.fog = new THREE.Fog(FOG.clone(), 120, 420);
-    const hemi = new THREE.HemisphereLight('#eef3fa', '#7d7684', .8); scene.add(hemi);
-    const sun = new THREE.DirectionalLight('#fffaf2', 1.8);
-    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 5;
+    const hemi = new THREE.HemisphereLight('#f3f1fa', '#8c8597', 1.2); scene.add(hemi);
+    const sun = new THREE.DirectionalLight('#fffbf6', 1.25);
+    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 10; sun.shadow.blurSamples = 20;
     Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48, near: 1, far: 200 });
     sun.shadow.bias = -.0005; sun.shadow.normalBias = .04; scene.add(sun, sun.target);
-    let sunBase = 1.8;
+    let sunBase = 1.25;
     const fireLight = new THREE.PointLight('#ff7a2a', 0, 34, 1.6); scene.add(fireLight);
 
     // ───────── 재질 · 기본 도형 ─────────
@@ -655,7 +660,7 @@ AFRAME.registerComponent('game', {
     const M = {
       ground: std('#a3a0b3'), walk: std('#aeaabd'), curb: std('#cfc6d3'), road: std('#3a3a42'), roadDark: std('#2f3038'),
       line: std('#f4f2f6'), yline: std('#ffd23a'), grid: std('#8b8896'), rim: std('#2a2931'), cell: std('#36353f'), hz1: std('#ffd23a', .6, { emissive: '#ffb800', emissiveIntensity: .25 }), hz2: std('#2a2931'),
-      route: std('#72c2a4', .7, { emissive: '#4fae8c', emissiveIntensity: .3 }), arrow: new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+      route: std('#3fc296', .8, { emissive: '#2a9a74', emissiveIntensity: .12 }), arrow: new THREE.MeshBasicMaterial({ color: '#ffffff' }),
       mine: std('#f7d51d', .6, { emissive: '#e59400', emissiveIntensity: .6 }), illegal: std('#e76e55', .6, { emissive: '#ce372b', emissiveIntensity: .6 }),
       wood: std('#a8693f'), wall: std('#efd2b0'), wallDark: std('#c98f63'), trim: std('#8a5a3c'), glass: std('#bfe3f5', .2, { emissive: '#ffe7c0', emissiveIntensity: .35 }),
       shade: std('#3f4a5a'), bulb: std('#fff1c2', .5, { emissive: '#ffd27a', emissiveIntensity: 2 }), door: std('#9a6440'),
@@ -695,54 +700,58 @@ AFRAME.registerComponent('game', {
     const half = N * CELL / 2, RW = 1.9, cx = i => (i - (N - 1) / 2) * CELL, cz = j => (j - (N - 1) / 2) * CELL;
     const town = new THREE.Group(); scene.add(town);
     const BZ = RW + 2.6 + 4.6;                                   // 길가 건물 줄의 중심 (길에서 보도 2.6 띄움)
-    const FIRE_POS = new V3(-half - 8.6, 0, -BZ), CAFE_POS = new V3(half + 8.8, 0, -BZ);
-    {
-      const B = new Batch(), LEN = 160;
-      // 보도: 연보라 타일 바닥 (캔버스 타일 텍스처)
+    const LX = [0, -68, -136];                                  // 단계별 장소: 같은 길을 따라 왼쪽(서쪽)으로 이어지는 골목 3곳
+    const FIRE_LOCAL = new V3(-half - 8.6, 0, -BZ), CAFE_POS = new V3(half + 8.8, 0, -BZ);
+    const FIRE_POS = FIRE_LOCAL.clone().setX(FIRE_LOCAL.x + LX[2]);  // 불난 건물은 3단계 장소에만
+    { // 바닥 (보도 타일) 한 장
       const tc = document.createElement('canvas'); tc.width = tc.height = 128; const tg = tc.getContext('2d');
       tg.fillStyle = '#b9adbd'; tg.fillRect(0, 0, 128, 128); tg.fillStyle = '#a99dab'; tg.fillRect(0, 0, 128, 3); tg.fillRect(0, 0, 3, 128);
       const tt = new THREE.CanvasTexture(tc); tt.colorSpace = THREE.SRGBColorSpace; tt.wrapS = tt.wrapT = THREE.RepeatWrapping; tt.repeat.set(300, 300); tt.anisotropy = 8;
-      const g = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ map: tt, color: '#a3a0b3', roughness: .95 })); g.rotation.x = -Math.PI / 2; g.receiveShadow = true; town.add(g);
-      // 골목길: 진한 아스팔트 + 흰 점선 + 밝은 연석
-      B.add('box', 'road', 0, .03, 0, LEN * 2, .06, RW * 2);
-      for (const z of [-RW - .14, RW + .14]) B.add('box', 'curb', 0, .1, z, LEN * 2, .2, .28);
-      for (let x = half + 2.4; x < LEN; x += 3.2) for (const sx of [-1, 1]) B.add('box', 'line', sx * x, .07, 0, 1.7, .02, .2);
+      const g = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ map: tt, color: '#a3a0b3', roughness: .95 })); g.rotation.x = -Math.PI / 2; g.position.x = LX[1]; g.receiveShadow = true; town.add(g);
+    }
+    function buildLoc(k) { // k번째 장소의 골목 (길 · 건물 줄 · 소품). 0=카페 앞, 1=다음 골목, 2=불난 건물 앞
+      const B = new Batch(), G = new THREE.Group(); G.position.x = LX[k]; town.add(G);
+      const X0 = k === 2 ? -160 : -34.2, X1 = k === 0 ? 160 : 34.2, inR = x => x > X0 && x < X1, LEN = 160; // 이웃 장소와 겹치지 않게 맡은 구간만
+      B.add('box', 'road', (X0 + X1) / 2, .03, 0, X1 - X0, .06, RW * 2);
+      const e0 = half + .66; // 판 자리에는 연석(흰 차선)을 깔지 않음
+      for (const z of [-RW - .14, RW + .14]) for (const [a, b] of [[X0, -e0], [e0, X1]]) B.add('box', 'curb', (a + b) / 2, .1, z, b - a, .2, .28);
+      for (let x = half + 2.4; x < LEN; x += 3.2) for (const sx of [-1, 1]) if (inR(sx * x)) B.add('box', 'line', sx * x, .07, 0, 1.7, .02, .2);
       const put = (name, x, z, ry, w) => B.glb(name, x, z, ry, scaleFor(name, { w }));
       const ROW = ['b_villa', 'b_shop', 'b_house', 'b_mart', 'b_office', 'b_villa', 'b_shop', 'b_house'];
-      let k = 0;
-      // 길 북쪽 줄 (정면이 남쪽 +z) · 남쪽 줄 (정면이 북쪽): 판 주변은 비워 두고 화면 밖으로 이어짐
-      for (let x = CAFE_POS.x + 11.5; x < LEN; x += 11) put(ROW[k++ % 8], x, -BZ, 0, 10);
-      for (let x = FIRE_POS.x - 11.5; x > -LEN; x -= 11) put(ROW[k++ % 8], x, -BZ, 0, 10);
-      for (let x = 30; x < LEN; x += 11) put(ROW[k++ % 8], x, BZ, Math.PI, 10);
-      for (let x = -30; x > -LEN; x -= 11) put(ROW[k++ % 8], x, BZ, Math.PI, 10);
-      // 뒷줄 (화면 위쪽을 채우는 건물들)
-      for (let x = -40; x <= 40; x += 11) if (Math.abs(x) > 12) put(ROW[k++ % 8], x, -BZ - 12, 0, 10);
-      // 불난 건물과 카페 사이: 판 뒤 가장자리(z≈-9.8) 바로 뒤까지 당겨서 빈틈을 채움
+      let n = k * 3; // 장소마다 건물 순서를 조금씩 다르게 (3단계는 불 번짐 계산과 같은 순서)
+      if (k === 2) n = 0;
+      for (let x = CAFE_POS.x + 11.5; x < X1 - 3; x += 11) put(ROW[n++ % 8], x, -BZ, 0, 10);
+      for (let x = FIRE_LOCAL.x - 11.5; x > X0 + 3; x -= 11) put(ROW[n++ % 8], x, -BZ, 0, 10);
+      for (let x = 30; x < X1 - 3; x += 11) put(ROW[n++ % 8], x, BZ, Math.PI, 10);
+      for (let x = -30; x > X0 + 3; x -= 11) put(ROW[n++ % 8], x, BZ, Math.PI, 10);
+      for (let x = -40; x <= 40; x += 11) if (Math.abs(x) > 12 && inR(x - 5) && inR(x + 5)) put(ROW[n++ % 8], x, -BZ - 12, 0, 10);
+      // 판 뒤 가운데 두 채 (3단계에서는 불이 옮겨붙음)
       for (const [name, x] of [['b_office', -5.6], ['b_villa', 5.8]]) { const d = MODELS[name].size.z * scaleFor(name, { w: 10 }); put(name, x, -9.9 - d / 2, 0, 10); }
-      put('b_station', 52, BZ, Math.PI, 11);
-      put('b_cafe', CAFE_POS.x, CAFE_POS.z, 0, 11);
-      // 가로수 · 가로등 · 전봇대처럼 길을 따라 반복되는 것들 (판 주변 제외)
+      // 판 양옆 큰 건물 자리: 1단계는 카페, 3단계는 불난 건물(따로), 나머지는 일반 건물
+      if (k === 0) put('b_cafe', CAFE_POS.x, CAFE_POS.z, 0, 11); else put(k === 1 ? 'b_mart' : 'b_shop', CAFE_POS.x, CAFE_POS.z, 0, 10);
+      if (k !== 2) put(k === 0 ? 'b_house' : 'b_office', FIRE_LOCAL.x, FIRE_LOCAL.z, 0, 10);
       for (let x = half + 13; x < LEN; x += 10) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        if (sx < 0 && sz < 0 && x < half + 20) continue;
+        if (sx < 0 && sz < 0 && x < half + 20) continue; if (!inR(sx * x)) continue;
         B.glb(x % 20 < 10 ? 'p_tree' : 'p_bush', sx * x, sz * (RW + 1.4), rnd(0, 6), x % 20 < 10 ? scaleFor('p_tree', { h: 4.4 + rnd(-.4, .4) }) : scaleFor('p_bush', { h: 1.5 }));
       }
-      for (let x = half + 18; x < LEN; x += 22) for (const sx of [-1, 1]) B.glb('p_lamp', sx * x, -(RW + .7), 0, scaleFor('p_lamp', { h: 5 }));
-      // 컨셉 그대로: 카페 앞 입간판, 왼쪽 아래 가로수 · 소화전 · 벤치
-      B.glb('p_aframe', CAFE_POS.x + 5.4, -RW - 1.8, -.4, scaleFor('p_aframe', { h: 1.7 }));
-      B.glb('p_flowerbed', CAFE_POS.x - 3.6, -RW - 1.5, 0, scaleFor('p_flowerbed', { w: 2.4 }));
-      B.glb('p_tree', -half - 9.5, RW + 5.2, 1, scaleFor('p_tree', { h: 5 }));
+      for (let x = half + 18; x < LEN; x += 22) for (const sx of [-1, 1]) if (inR(sx * x)) B.glb('p_lamp', sx * x, -(RW + .7), 0, scaleFor('p_lamp', { h: 5 }));
+      if (k === 0) {
+        B.glb('p_aframe', CAFE_POS.x + 5.4, -RW - 1.8, -.4, scaleFor('p_aframe', { h: 1.7 }));
+        B.glb('p_flowerbed', CAFE_POS.x - 3.6, -RW - 1.5, 0, scaleFor('p_flowerbed', { w: 2.4 }));
+      }
+      B.glb('p_tree', -half - 9.5, RW + 5.2, 1 + k, scaleFor('p_tree', { h: 5 }));
       B.glb('p_hydrant', -half - 4.2, RW + 3.4, .4, scaleFor('p_hydrant', { h: 1.4 }));
-      B.glb('p_bench', -half - 6.4, RW + 7.6, 0, scaleFor('p_bench', { w: 3.2 }));
+      B.glb(k === 1 ? 'p_bush' : 'p_bench', -half - 6.4, RW + 7.6, 0, k === 1 ? scaleFor('p_bush', { h: 1.5 }) : scaleFor('p_bench', { w: 3.2 }));
       B.glb('p_flowerbed', -half - 14, RW + 2.4, 0, scaleFor('p_flowerbed', { w: 2.8 }));
       B.glb('p_trash', half + 4.2, RW + 2.2, 0, scaleFor('p_trash', { h: 1.2 }));
       B.glb('p_sign', half + 2.2, -RW - 1, 0, scaleFor('p_sign', { h: 2.8 }));
       B.glb('p_sign', -half - 2.2, RW + 1, Math.PI, scaleFor('p_sign', { h: 2.8 }));
-      for (let n = 0; n < 3; n++) B.glb('p_cone', half + 3 + n * 1.5, RW + 1.2, rnd(0, 6), scaleFor('p_cone', { h: .9 }));
+      for (let q = 0; q < 3; q++) B.glb('p_cone', half + 3 + q * 1.5, RW + 1.2, rnd(0, 6), scaleFor('p_cone', { h: .9 }));
       B.glb('p_barricade', half + 8.5, RW + 1.6, 0, scaleFor('p_barricade', { w: 2.8 }));
-      // 먼 숲
-      for (let n = 0; n < 70; n++) { const a = rnd(0, Math.PI * 2), r = rnd(130, 240); B.glb(Math.random() < .6 ? 'p_tree' : 'p_bush', Math.cos(a) * r, Math.sin(a) * r, rnd(0, 6), scaleFor('p_tree', { h: rnd(7, 13) })); }
-      B.build(town);
+      if (k === 1) for (let q = 0; q < 80; q++) { const a = rnd(0, Math.PI * 2), r = rnd(150, 260); B.glb(Math.random() < .6 ? 'p_tree' : 'p_bush', Math.cos(a) * r, Math.sin(a) * r, rnd(0, 6), scaleFor('p_tree', { h: rnd(7, 13) })); }
+      B.build(G);
     }
+    [0, 1, 2].forEach(buildLoc);
     // 불타는 건물: 깨끗한 모델 ↔ 그을린 모델 바꿔 끼우고, 불꽃·연기·잔해는 따로
     const FIRE = { root: new THREE.Group(), flames: [], puffs: [], level: 0, out: 0 };
     {
@@ -759,11 +768,11 @@ AFRAME.registerComponent('game', {
       const order = [4, 7, 1, 9, 5, 3, 10, 0, 8, 11, 6, 2]; // 불이 번지는 순서
       // 옆 건물 (불난 건물 바로 서쪽, 같은 줄의 첫 건물)
       const ROW = ['b_villa', 'b_shop', 'b_house', 'b_mart', 'b_office', 'b_villa', 'b_shop', 'b_house'];
-      let n1 = 0; for (let x = CAFE_POS.x + 11.5; x < 160; x += 11) n1++;
+      let n1 = 0; for (let x = CAFE_POS.x + 11.5; x < 34.2 - 3; x += 11) n1++; // 3단계 장소의 건물 순서와 같음
       const nb = ROW[n1 % 8], nbs = scaleFor(nb, { w: 10 }), nbh = MODELS[nb].size.y * nbs, nbd = MODELS[nb].size.z * nbs, NX = -11.5;
       const B2 = [new V3(NX + 5.2, nbh * .45, 0), new V3(NX + 2.6, nbh * .3, nbd / 2 + .25), new V3(NX + 5.2, nbh * .75, nbd * .2), new V3(NX - .5, nbh * .58, nbd / 2 + .25), new V3(NX + 2.6, nbh * .82, nbd / 2 + .25), new V3(NX - 3, nbh * .3, nbd / 2 + .25), new V3(NX + 1, nbh + .3, 0)];
       // 가운데 두 건물 (불난 건물과 카페 사이, 판 바로 뒤): 불난 건물 쪽(사무실)부터 차례로 옮겨붙음
-      const G = [['b_office', -5.6], ['b_villa', 5.8]].map(([name, x]) => { const sc = scaleFor(name, { w: 10 }), h = MODELS[name].size.y * sc, d = MODELS[name].size.z * sc, rx = x - FIRE_POS.x, rz = (-9.9 - d / 2) - FIRE_POS.z, fz = rz + d / 2 + .25;
+      const G = [['b_office', -5.6], ['b_villa', 5.8]].map(([name, x]) => { const sc = scaleFor(name, { w: 10 }), h = MODELS[name].size.y * sc, d = MODELS[name].size.z * sc, rx = x - FIRE_LOCAL.x, rz = (-9.9 - d / 2) - FIRE_LOCAL.z, fz = rz + d / 2 + .25;
         return [new V3(rx - 3, h * .3, fz), new V3(rx + 2.5, h * .55, fz), new V3(rx - .5, h * .8, fz), new V3(rx + 1, h + .3, rz)]; });
       const [G1, G2] = G, AO = order.map(i => A[i]);
       FIRE.slots = [...AO.slice(0, 5), B2[0], G1[0], ...AO.slice(5, 8), B2[1], G1[1], B2[2], G1[2], ...AO.slice(8), G2[0], B2[3], G1[3], G2[1], B2[4], G2[2], B2[5], G2[3], B2[6]];
@@ -778,7 +787,7 @@ AFRAME.registerComponent('game', {
       FIRE.level = level; FIRE.out = out;
       const nOn = level <= 0 ? 0 : Math.min(FIRE.flames.length, 1 + Math.floor(level * (FIRE.flames.length - 1)));
       FIRE.flames.forEach((f, i) => f.userData.on = i < nOn);
-      const burnt = level >= .6; FIRE.clean.visible = !burnt; FIRE.burnt.visible = burnt; FIRE.ruins.forEach(r => r.visible = burnt);
+      const burnt = level >= .55; FIRE.clean.visible = !burnt; FIRE.burnt.visible = burnt; FIRE.ruins.forEach(r => r.visible = burnt);
     }
     // 소방관 (안내) · 바리스타 · 호스 든 소방관
     const ffGuide = model('c_ff_a', { h: 4 }); ffGuide.position.set(half + 5.2, 0, -RW - 2.2); ffGuide.rotation.y = -.3; scene.add(ffGuide); ffGuide.children[0].visible = false; // 보이지 않는 말풍선 기준점
@@ -786,34 +795,6 @@ AFRAME.registerComponent('game', {
     // 소방차
     const truck = model('truck', { l: TL }); scene.add(truck);
     const truckBar = [part(truck, 'box', std('#ff3030', .4, { emissive: '#ff0000', emissiveIntensity: 2 }), -.45, truck.userData.h * .93, -TL * .2, .5, .14, .26, false), part(truck, 'box', std('#3060ff', .4, { emissive: '#1840ff', emissiveIntensity: 2 }), .45, truck.userData.h * .93, -TL * .2, .5, .14, .26, false)];
-
-    // ───────── 카페 안 (멀리 떨어진 곳에 따로 지은 방) ─────────
-    const CAFE_IN = new V3(0, 0, 600), cafe = new THREE.Group(); cafe.position.copy(CAFE_IN); scene.add(cafe);
-    {
-      const W = 16, Dp = 12, Hh = 6;
-      part(cafe, 'box', M.wood, 0, -.05, 0, W, .1, Dp, false);
-      for (let x = -W / 2 + .5; x < W / 2; x += 1) part(cafe, 'box', M.trim, x, .005, 0, .04, .02, Dp, false);
-      part(cafe, 'box', M.wall, 0, Hh / 2, -Dp / 2, W, Hh, .3); part(cafe, 'box', M.wall, -W / 2, Hh / 2, 0, .3, Hh, Dp); part(cafe, 'box', M.wall, W / 2, Hh / 2, 0, .3, Hh, Dp);
-      part(cafe, 'box', M.wallDark, 0, .6, -Dp / 2 + .2, W, 1.2, .1, false);
-      // 앞벽: 큰 창 + 문
-      part(cafe, 'box', M.wall, -5.5, Hh / 2, Dp / 2, 5, Hh, .3); part(cafe, 'box', M.wall, 5.5, Hh / 2, Dp / 2, 5, Hh, .3); part(cafe, 'box', M.wall, 0, Hh - .6, Dp / 2, 6, 1.2, .3);
-      part(cafe, 'box', M.glass, -5.5, 3, Dp / 2 - .05, 3.6, 3, .1, false); part(cafe, 'box', M.glass, 5.5, 3, Dp / 2 - .05, 3.6, 3, .1, false);
-      part(cafe, 'box', M.door, -1.4, 2.35, Dp / 2, .2, 4.7, .35); part(cafe, 'box', M.door, 1.4, 2.35, Dp / 2, .2, 4.7, .35); part(cafe, 'box', M.door, 0, 4.7, Dp / 2, 3, .2, .35);
-      cafe.door = part(cafe, 'box', M.glass, 0, 2.3, Dp / 2, 2.6, 4.4, .08, false);
-      // 바깥 햇살 (창 너머)
-      const outside = new THREE.Mesh(new THREE.PlaneGeometry(30, 14), new THREE.MeshBasicMaterial({ color: '#f6d0b8' })); outside.position.set(0, 4, Dp / 2 + 4); outside.rotation.y = Math.PI; cafe.add(outside);
-      // 메뉴판 · 선반
-      for (const x of [-3, 0, 3]) part(cafe, 'box', std('#2f3a33'), x, 4.3, -Dp / 2 + .2, 2.2, 1.4, .08, false);
-      part(cafe, 'box', M.trim, -6, 3.2, -Dp / 2 + .45, 3, .12, .7, false);
-      // 조명
-      for (const x of [-4.5, 0, 4.5]) { part(cafe, 'box', M.shade, x, Hh - .7, -2, .05, 1.4, .05, false); const s = part(cafe, 'cone', M.shade, x, Hh - 1.5, -2, .9, .6, .9, false); part(cafe, 'ball', M.bulb, x, Hh - 1.85, -2, .32, .32, .32, false); const pl = new THREE.PointLight('#ffcf8a', 6, 12, 1.6); pl.position.set(x, Hh - 2.1, -2); cafe.add(pl); }
-      // 가구 (Meshy)
-      const ctr = model('i_counter', { w: 4.4 }); ctr.position.set(-.5, 0, -3.6); cafe.add(ctr);
-      const cs = model('i_case', { w: 3.2 }); cs.position.set(4.2, 0, -3.6); cafe.add(cs);
-      const ba = model('c_barista', { h: 2.7 }); ba.position.set(-2.9, 0, -2.6); ba.rotation.y = .35; cafe.add(ba); cafe.barista = ba;
-      for (const [x, z, r] of [[-5.4, 1.4, .3], [5.4, 1.2, -.4]]) { const t = model('i_table', { w: 2.8 }); t.position.set(x, 0, z); t.rotation.y = r; cafe.add(t); }
-      for (const [x, z] of [[-7.2, 4.8], [7.2, 4.8]]) { const p = model('p_bush', { h: 1.4 }); p.position.set(x, 0, z); cafe.add(p); }
-    }
 
     // ───────── 상태 ─────────
     let S = null, mode = 'title', camMode = 'top', camTrans = null, camFocus = truck, camPose = null, shake = 0, time = 0, inputLock = false, followYaw = 0;
@@ -825,7 +806,7 @@ AFRAME.registerComponent('game', {
 
     // ───────── 퍼즐 로직 (러시아워) — 진로는 '행' 하나 ─────────
     const cellsOf = c => { const r = []; for (let t = 0; t < c.len; t++) r.push(c.axis === 'h' ? [c.i + t, c.j] : [c.i, c.j + t]); return r; };
-    function mark(c, v) { for (const [i, j] of cellsOf(c)) S.grid[j * N + i] = v; }
+    function mark(c, v) { for (const [i, j] of cellsOf(c)) if (i >= 0) S.grid[j * N + i] = v; }
     const free = (i, j) => i >= 0 && j >= 0 && i < N && j < N && S.grid[j * N + i] < 0;
     function slideRange(c) {
       let neg = 0, pos = 0;
@@ -836,7 +817,7 @@ AFRAME.registerComponent('game', {
     function solveCars(cars, goal, cap) {
       const n = cars.length, hor = cars.map(c => c.axis === 'h'), fix = cars.map(c => c.axis === 'h' ? c.j : c.i), lens = cars.map(c => c.len);
       const grid = new Int16Array(N * N);
-      const fill = p => { grid.fill(-1); for (let k = 0; k < n; k++) for (let t = 0; t < lens[k]; t++) { const i = hor[k] ? p[k] + t : fix[k], j = hor[k] ? fix[k] : p[k] + t; grid[j * N + i] = k; } };
+      const fill = p => { grid.fill(-1); for (let k = 0; k < n; k++) for (let t = 0; t < lens[k]; t++) { const i = hor[k] ? p[k] + t : fix[k], j = hor[k] ? fix[k] : p[k] + t; if (i >= 0) grid[j * N + i] = k; } };
       const isGoal = p => goal.every(([gi, gj]) => { for (let k = 0; k < n; k++) { if (hor[k]) { if (fix[k] === gj && gi >= p[k] && gi < p[k] + lens[k]) return false; } else if (fix[k] === gi && gj >= p[k] && gj < p[k] + lens[k]) return false; } return true; });
       const p0 = Int8Array.from(cars.map(c => c.axis === 'h' ? c.i : c.j));
       if (isGoal(p0)) return [];
@@ -859,11 +840,15 @@ AFRAME.registerComponent('game', {
       const list = STAGES['s' + (k + 1)]; let n; do n = ri(0, list.length - 1); while (list.length > 1 && n === run.lastPz[k]); run.lastPz[k] = n;
       const P = list[n], flip = Math.random() < .5; // 위아래 뒤집어 변형
       const cars = P.cars.map(([len, h, i, j]) => { const axis = h ? 'h' : 'v'; return { len, axis, i, j: flip ? N - 1 - j - (axis === 'v' ? len - 1 : 0) : j }; });
-      return { row: flip ? N - 1 - P.row : P.row, cars, m: P.m };
+      const row = flip ? N - 1 - P.row : P.row;
+      // 마지막에 들어와 끼워지는 조각: 진로를 막는 세로 차 중 가장 오른쪽 (2칸 우선) — 길을 따라 와서 그 자리로 들어감
+      const blk = cars.filter(c => c.axis === 'v' && c.j <= row && row < c.j + c.len).sort((a, b) => (b.i - a.i) || (a.len - b.len));
+      (blk.find(c => c.len === 2 && c.i === blk[0].i) || blk[0]).intr = true;
+      return { row, cars, m: P.m };
     }
 
     // ───────── 단계 (차 배치) ─────────
-    const stageG = new THREE.Group(); scene.add(stageG);
+    let stageG = new THREE.Group(); const stageGs = [];
     const POOL2 = ['car_yellow', 'car_red', 'car_pink', 'car_lime', 'car_purple', 'car_blue', 'taxi', 'van'], POOL3 = ['bus', 'cargo'];
     for (const [name, deg, sat] of [['car_red', -48, 1.15], ['car_pink', -82, 1.0], ['car_lime', 32, 1.1], ['car_purple', 222, 1.0]]) {
       const base = MODELS.car_yellow, img = base.mat.map.image, c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
@@ -871,19 +856,20 @@ AFRAME.registerComponent('game', {
       const t = new THREE.CanvasTexture(c); t.flipY = base.mat.map.flipY; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
       const mat = base.mat.clone(); mat.map = t; MODELS[name] = { ...base, mat };
     }
-    const W = v => new V3(v.x, v.y || 0, v.z + (S ? S.zOff : 0)); // 판 기준 → 월드
+    const W = v => new V3(v.x + (S ? LX[S.k] : 0), v.y || 0, v.z + (S ? S.zOff : 0)); // 판 기준 → 월드
     const placeCarMesh = c => new V3(cx(c.axis === 'h' ? c.i + (c.len - 1) / 2 : c.i), 0, cz(c.axis === 'v' ? c.j + (c.len - 1) / 2 : c.j));
     function ring(car, mat) {
       const L = car.len * CELL - .3, W2 = 2.36, t = .2;
       for (const [x, z, sx, sz] of [[0, -L / 2, W2, t], [0, L / 2, W2, t], [-W2 / 2, 0, t, L], [W2 / 2, 0, t, L]]) part(car.mesh, 'box', mat, x, .16, z, sx, .04, sz, false);
     }
-    function clearStage() {
-      stageG.children.slice().forEach(o => { stageG.remove(o); o.traverse(m => { if (m.userData.own) { m.material.map && m.material.map.dispose(); m.material.dispose(); } }); });
+    function clearStage() { // 처음부터 다시 할 때만: 세 장소의 판을 모두 치움
+      stageGs.forEach(G => { scene.remove(G); G.traverse(m => { if (m.userData.own) { m.material.map && m.material.map.dispose(); m.material.dispose(); } }); }); stageGs.length = 0;
     }
     function buildStage(k) {
-      clearStage(); const P = pickPuzzle(k);
+      if (k === 0) clearStage(); const P = pickPuzzle(k);
       S = { k, row: P.row, minMoves: P.m, grid: new Int16Array(N * N).fill(-1), chatT: 5, cars: [] };
-      S.zOff = -cz(S.row); stageG.position.set(0, 0, S.zOff);           // 진로 줄이 골목길(z=0)과 맞도록
+      stageG = new THREE.Group(); scene.add(stageG); stageGs.push(stageG);
+      S.zOff = -cz(S.row); stageG.position.set(LX[k], 0, S.zOff);    // 진로 줄이 골목길(z=0)과 맞도록, 장소마다 왼쪽으로
       // 판: 검은 테두리판 + 칸 + 노란 점선 테두리 (컨셉)
       const B = new Batch(), e = half + .32;
       B.add('box', 'rim', 0, .08, 0, half * 2 + 1.3, .14, half * 2 + 1.3);
@@ -898,21 +884,22 @@ AFRAME.registerComponent('game', {
       for (let i = 0; i < N; i++) { part(stageG, 'box', M.route, cx(i), .17, cz(S.row), CELL - .08, .04, CELL - .08, false); const a = new THREE.Mesh(GEO.arrow, M.arrow); a.position.set(cx(i), .2, cz(S.row)); a.scale.set(1.35, 1, 1.35); stageG.add(a); }
       // 차
       P.cars.forEach((c, id) => {
-        const mine = k === 0 && id === 0, car = { ...c, id, mine, illegal: false, gone: false, busy: false };
-        const name = mine ? 'car_mine' : pick(c.len === 3 ? POOL3 : POOL2), md = MODELS[name], Lmax = c.len * CELL - .55;
+        const mine = k === 0 && !!c.intr, car = { ...c, id, mine, illegal: false, gone: false, busy: false };
+        const name = mine ? 'car_mine' : c.intr ? pick(['car_blue', 'taxi', 'car_lime', 'car_pink']) : pick(c.len === 3 ? POOL3 : POOL2), md = MODELS[name], Lmax = c.len * CELL - .55;
         const body = model(name, { l: Lmax }), sw = md.size.x * body.children[0].scale.x;
         if (sw > 2.3) body.children[0].scale.multiplyScalar(2.3 / sw);
-        if (!mine && Math.random() < .5) body.rotation.y = Math.PI;
+        if (!c.intr && Math.random() < .5) body.rotation.y = Math.PI; // 끼어드는 차는 들어온 방향을 봄
         const g = new THREE.Group(); g.add(body); g.rotation.y = c.axis === 'h' ? Math.PI / 2 : 0;
         car.final = placeCarMesh(car); car.rot0 = g.rotation.y; g.position.copy(car.final); g.userData.car = car;
         car.mesh = g; stageG.add(g); mark(car, id); S.cars.push(car);
       });
+      S.intr = S.cars.find(c => c.intr); S.intr.mesh.visible = false; // 장면 연출로 들어옴
       S.my = S.cars.find(c => c.mine) || null;
-      if (S.my) ring(S.my, M.mine);
-      const others = shuffle(S.cars.filter(c => !c.mine));
-      const ill = [...others.filter(onRoute).slice(0, 2), ...others.filter(c => !onRoute(c))].slice(0, ILLEGAL_N);
+      if (S.my) ring(S.my, M.mine); else { S.intr.illegal = true; ring(S.intr, M.illegal); }
+      const others = shuffle(S.cars.filter(c => !c.intr));
+      const ill = [...others.filter(onRoute).slice(0, 2), ...others.filter(c => !onRoute(c))].slice(0, ILLEGAL_N - (S.my ? 0 : 1));
       for (const c of ill) { c.illegal = true; ring(c, M.illegal); }
-      S.slot = new V3(half + TL / 2 + 2.2, 0, 0);
+      S.slot = new V3(LX[k] + half + TL / 2 + 2.2, 0, 0);
     }
     function plateTex() {
       const c = document.createElement('canvas'); c.width = 256; c.height = 84; const g = c.getContext('2d');
@@ -955,7 +942,7 @@ AFRAME.registerComponent('game', {
     function topPose() {
       const asp = innerWidth / innerHeight, fov = THREE.MathUtils.degToRad(sc.camera ? sc.camera.fov : 50);
       // UI가 차지하는 위·아래 띠를 빼고 남은 영역에 판이 들어오게 (세로 화면은 아래 아이템 줄까지 비움)
-      const look = new V3(0, 0, (S ? S.zOff : 0) - (asp < 1 ? 2.6 : 1.2)), needW = asp < 1 ? 25 : 44, needH = asp < 1 ? 40 : 30;
+      const look = new V3(S ? LX[S.k] : 0, 0, (S ? S.zOff : 0) - (asp < 1 ? 2.6 : 1.2)), needW = asp < 1 ? 25 : 44, needH = asp < 1 ? 40 : 30;
       const d = Math.max(needH / (2 * Math.tan(fov / 2)), needW / (2 * Math.tan(fov / 2) * asp));
       const dir = new V3(0, 1, .58).normalize(); return poseAt(look.clone().addScaledVector(dir, d), look);
     }
@@ -1072,83 +1059,55 @@ AFRAME.registerComponent('game', {
     sound = GT.settings.get().sfx;
 
     // ───────── 흐름 ─────────
-    let cues = [];
+    let cues = [], fireT = 0;
     const cue = (fn, ms) => cues.push(later(fn, ms));
     const killCues = () => { cues.forEach(t => t.dead = true); cues = []; };
-    function resetRun() { Object.assign(run, { items: { ...ITEMS }, left: TOTAL, played: 0, stage: 0, moves: 0, myLost: false }); gtState = null; setFire(0); FIRE.out = 0; post.dark = 0; setSky(0); sprayers.forEach(s => s.visible = false); waterOn = false; drops.forEach(d => d.m.visible = false); }
-    function setSky(k) { skyMat.uniforms.top.value.copy(SKY_TOP).lerp(SMOKE_TOP, k); skyMat.uniforms.hor.value.copy(SKY_HOR).lerp(SMOKE_HOR, k); scene.fog.color.copy(FOG).lerp(SMOKE_HOR, k); hemi.intensity = .8 - k * .35; sunBase = 1.8 - k * 1.1; }
+    function resetRun() { fireT = 0; Object.assign(run, { items: { ...ITEMS }, left: TOTAL, played: 0, stage: 0, moves: 0, myLost: false }); gtState = null; setFire(0); FIRE.out = 0; post.dark = 0; setSky(0); sprayers.forEach(s => s.visible = false); waterOn = false; drops.forEach(d => d.m.visible = false); }
+    function setSky(k) { skyMat.uniforms.top.value.copy(SKY_TOP).lerp(SMOKE_TOP, k); skyMat.uniforms.hor.value.copy(SKY_HOR).lerp(SMOKE_HOR, k); scene.fog.color.copy(FOG).lerp(SMOKE_HOR, k); hemi.intensity = 1.2 - k * .5; sunBase = 1.25 - k * .8; }
     function titleCard() {
       setMode('title'); sirenOn(false); clearBubbles(); killCues(); movers.length = 0; paused = false;
       ['dlg', 'mega', 'choice', 'skip', 'toast'].forEach(id => $(id).hidden = true);
-      resetRun(); buildStage(0); S.cars.forEach(c => c.mesh.visible = true); truck.visible = true; truck.position.copy(S.slot); truck.rotation.set(0, Math.PI / 2, 0); ffGuide.visible = true; setFire(.08);
+      resetRun(); buildStage(0); truck.visible = false;
       setCam('top', 0);
       const el = popup({ type: 'success', icon: 'fire', title: '골든타임 로드', sub: '불법주차로 막힌 골목을 정리해, 소방차가 화재 현장에 제때 도착하게 해 주세요.',
-        rows: [{ icon: 'cursor', label: '차를 끌거나 눌러서 앞뒤로 밀어요' }, { icon: 'car', label: '화살표 길을 비우면 다음 단계 (총 3단계, 2분)' }, { icon: 'megaphone', label: '확성기: 차주를 불러 몇 대를 옮겨 줘요' }, { icon: 'hammer', label: '강제처분: 빨간 테두리 불법 주정차 1대' }],
-        msg: '시간이 지날수록 건물의 불이 번집니다.',
+        rows: [{ icon: 'cursor', label: '차를 끌거나 눌러서 앞뒤로 밀어요' }, { icon: 'car', label: '화살표 길을 비우면 다음 골목으로 (총 3곳, 2분)' }, { icon: 'megaphone', label: '확성기: 차주를 불러 몇 대를 옮겨 줘요' }, { icon: 'hammer', label: '강제처분: 빨간 테두리 불법 주정차 1대' }],
+        msg: '불이 난 곳은 세 번째 골목 너머에 있습니다.',
         buttons: [{ label: '게임 시작', icon: 'cursor', cls: 'gt-btn--primary', on: playIntro }] });
       el.id = 'title';
     }
-    // 1) 운전 → 아무 데나 주차
-    function playIntro() {
-      resetRun(); buildStage(0); clearBubbles(); setMode('cine'); $('skip').hidden = false; ac();
-      const v = $('introVid'), done = () => { if (v.dataset.done) return; v.dataset.done = 1; fadeOut(() => { v.pause(); v.hidden = true; cafeScene(); }, '잠시 후, 카페 안', 600); };
-      v.dataset.done = ''; v.currentTime = 0; v.muted = !sound; v.hidden = false; v.onended = done; v.onerror = done;
-      const p = v.play(); if (p && p.catch) p.catch(() => { v.muted = true; v.play().catch(done); });
-      cue(() => {}, 0); introVidDone = done;
+    // 1) 장면 연출: 마지막 차가 끼어들어 진로 줄에 멈춤 → 소방차가 뒤에 도착 → 퍼즐 시작
+    const INTR_TALK = ['잠깐이면 되는데 뭐…', '금방 올 거예요~', '5분만 세워 둘게요!', '비상등 켰으니까 괜찮겠지?'];
+    function playIntro() { ac(); arriveScene(0); }
+    function arriveScene(k) {
+      setMode('cine'); clearBubbles(); killCues(); $('skip').hidden = false;
+      const c = S.intr, fx = c.final.clone(), lz = cz(S.row), dz = fx.z - lz || .01, sgn = Math.sign(dz);
+      // 길(진로 줄) 위를 오른쪽에서 달려와 자기 열에서 위/아래 칸으로 꺾어 멈춤
+      const R0 = makeRoute([[half + 20, lz], [fx.x + 3.2, lz], [fx.x, lz + sgn * Math.min(1.6, Math.abs(dz))], [fx.x, fx.z]], 2.4);
+      c.mesh.visible = true; place(c.mesh, R0, 0); truck.visible = false; sirenOn(false);
+      const finish = () => { // 건너뛰기도 여기로
+        killCues(); clearBubbles(); $('skip').hidden = true;
+        movers.length = 0; c.mesh.position.copy(c.final); c.mesh.rotation.set(0, c.rot0, 0); truck.visible = true; truck.position.copy(S.slot); truck.rotation.set(0, Math.PI / 2, 0); sirenOn(true);
+        if (camTrans || camMode !== 'top') setCam('top', .4);
+        startPuzzle();
+      };
+      S.cineEnd = finish;
+      cue(() => { sfx.honk(.3); addMover({ obj: c.mesh, route: R0, v: 16, vmax: 20, decel: true, onEnd: () => { c.mesh.rotation.set(0, c.rot0, 0); c.mesh.position.copy(c.final); squash(c); } }); }, k === 0 ? 500 : 100);
+      cue(() => bubble(k === 0 ? '잠깐이면 되겠지?' : pick(INTR_TALK), c.mesh, k === 0 ? 'mine' : 'ill', 1800), k === 0 ? 1900 : 1400);
+      cue(() => {
+        sirenOn(true); truck.visible = true; truck.rotation.set(0, Math.PI / 2, 0);
+        const t0 = S.slot.clone().setX(S.slot.x + 26); truck.position.copy(t0); let t = 0;
+        tweens.push({ update(dt) { if (mode !== 'cine') return true; t += dt; const a = Math.min(1, t / 1.5); truck.position.lerpVectors(t0, S.slot, 1 - Math.pow(1 - a, 3)); return a >= 1; } });
+      }, k === 0 ? 2400 : 1900);
+      cue(() => bubble(k === 2 ? '불난 건물이 바로 앞이에요! 길을 터 주세요!' : '소방차 지나갑니다! 길을 터 주세요!', ffGuide, 'shout', 1800), k === 0 ? 3800 : 3300);
+      cue(finish, k === 0 ? 5000 : 4500);
     }
-    let introVidDone = null;
-    // 2) 카페 안 → 문 → 선택
-    function cafeScene() {
-      // 바깥은 그동안 꽉 막히고 소방차가 도착
-      S.cars.forEach(c => { c.mesh.visible = true; c.mesh.position.copy(c.final); c.mesh.rotation.set(0, c.rot0, 0); });
-      truck.visible = true; truck.position.copy(S.slot); truck.rotation.set(0, Math.PI / 2, 0); ffGuide.visible = true; setFire(.08);
-      const C = CAFE_IN;
-      setCam('pose', 0, null, poseAt(new V3(C.x + .5, 3.6, C.z + 5.2), new V3(C.x - .5, 1.4, C.z - 4))); fadeIn();
-      sun.target.position.copy(C);
-      cue(() => bubble('주문하신 아메리카노, 금방 나와요~', cafe.barista, 'reply', 2600), 900);
-      cue(() => { sirenOn(true); setCam('pose', 2, null, poseAt(new V3(C.x, 2, C.z + 1.5), new V3(C.x, 2.1, C.z + 6))); }, 3600);
-      cue(() => { sfx.mega(); $('megaPlate').textContent = MY_PLATE; $('mega').hidden = false; }, 5600);
-      cue(() => { $('skip').hidden = true; $('choice').hidden = false; $('choice').focus({ preventScroll: true }); }, 7200);
-    }
-    function choose(a) {
-      $('choice').hidden = true; $('mega').hidden = true; ac(); sfx.click(); clearBubbles();
-      if (a) { // 바로 나가서 차를 뺀다 → 불타는 건물을 잠깐 비추고 곧장 퍼즐 화면으로
-        setCam('pose', 1.1, null, poseAt(new V3(CAFE_IN.x, 2, CAFE_IN.z + 5.4), new V3(CAFE_IN.x, 2, CAFE_IN.z + 9)));
-        later(() => fadeOut(() => {
-          setCam('pose', 0, null, poseAt(new V3(FIRE_POS.x + 7, 4.5, 6), new V3(FIRE_POS.x, 5.5, FIRE_POS.z))); fadeIn();
-          later(() => setCam('top', 1.4), 1300); later(startPuzzle, 2800);
-        }, '', 200), 900);
-      } else easterEgg();
-    }
-    // 이스터에그: 커피를 계속 기다리면…
-    function easterEgg() {
-      fadeOut(() => {
-        setMode('cine'); fadeIn(); const my = S.my;
-        S.cars.forEach(c => { if (!c.mine && onRoute(c)) c.mesh.visible = false; });
-        const wf = W(my.final); setCam('pose', 0, null, poseAt(new V3(wf.x - 14, 4.5, wf.z + 13), new V3(wf.x, 1, wf.z)));
-        const route = makeRoute([[S.slot.x, S.slot.z], [-60, S.slot.z]], 2);
-        addMover({ obj: truck, route, v: 6, vmax: 15, events: [{ rem: route.len - (S.slot.x - my.final.x) + 3, fn: () => { blast(my, true); bubble('내 차!!!', W(my.final), 'mine', 2200); } }] });
-        later(() => {
-          sirenOn(false);
-          const el = popup({ type: 'easteregg', icon: 'warning', title: '쾅! 내 차가 부서졌다', sub: '비켜주지 않은 내 차를 소방차가 밀고 지나갔어요.', extra: legalCard(),
-            buttons: [{ label: '다시 하기', icon: 'retry', cls: 'gt-btn--primary', on: () => fadeOut(() => { fadeIn(); titleCard(); }) }] });
-          later(() => { GT.shake(el); sfx.smash(); }, 650);
-        }, 4200);
-      }, '그리고 몇 분 뒤…', 700);
-    }
-    function skipIntro() {
-      if (mode !== 'cine') return;
-      { const v = $('introVid'); if (!v.hidden) { v.dataset.done = 1; v.pause(); v.hidden = true; } }
-      killCues(); movers.length = 0; tweens.length = 0; clearBubbles(); $('dlg').hidden = true; $('skip').hidden = true;
-      $('fade').classList.remove('on');
-      if ($('choice').hidden) { S.cars.forEach(c => { c.mesh.visible = true; c.mesh.position.copy(c.final); c.mesh.rotation.set(0, c.rot0, 0); }); truck.visible = true; truck.position.copy(S.slot); truck.rotation.set(0, Math.PI / 2, 0); ffGuide.visible = true; setFire(.08); sirenOn(true); }
-      $('mega').hidden = false; $('choice').hidden = false; $('choice').focus({ preventScroll: true }); setCam('pose', .6, null, poseAt(new V3(CAFE_IN.x, 2, CAFE_IN.z + 1.5), new V3(CAFE_IN.x, 2.1, CAFE_IN.z + 6)));
-    }
+    function skipIntro() { if (mode === 'cine' && S && S.cineEnd) { tweens.length = 0; S.cineEnd(); } }
     // 3) 퍼즐
     function startPuzzle() {
       setMode('puzzle'); if (camMode !== 'top') setCam('top', .8);
       later(() => sirenOn(false), 1200);
-      toast(`${S.k + 1}단계`, S.k === 0 ? '화살표 길을 비워 소방차의 길을 열어 주세요!' : '아직 차들이 길을 막고 있어요! 계속 비워 주세요!', 2200);
+      S.cineEnd = null;
+      toast(S.k === 2 ? '마지막 골목' : `${S.k + 1}단계`, ['화살표 길을 비워 소방차의 길을 열어 주세요!', '여기도 꽉 막혔어요! 계속 길을 비워 주세요!', '불이 보여요! 서둘러요!'][S.k], 2200);
       updateHUD(); updateGauge();
     }
     function checkClear() {
@@ -1158,17 +1117,13 @@ AFRAME.registerComponent('game', {
       run.stage++; clearBubbles(); // 지식 멘트가 남아 겹치지 않게
       if (run.stage < 3) {
         toast(`${run.stage}단계 클리어!`, '', 1500); updateHUD();
-        later(() => bubble(pick(['좋아요! 조금만 더 비워 주세요!', '조금만 더요! 불이 번지고 있어요!']), ffGuide, '', 2400), 400);
-        // 남은 차들이 빠져나가고 다음 골목의 차들이 밀려 들어옴
+        // 소방차가 이 골목을 빠져나감 → 카메라가 다음 골목으로 → 다음 판에서 또 한 대가 끼어듦
+        addMover({ obj: truck, route: makeRoute([[S.slot.x, 0], [LX[S.k] - 34, 0]], 2), v: 4, vmax: 16 }); // 왼쪽으로 빠져나감 → 카메라도 왼쪽 다음 골목으로
         later(() => {
-          S.cars.forEach(c => { if (c.gone) return; const from = c.mesh.position.clone(), to = from.clone(); if (c.axis === 'h') to.x += (from.x < 0 ? -1 : 1) * 40; else to.z += (from.z < 0 ? -1 : 1) * 40; let t = 0; tweens.push({ update(dt) { t += dt; const a = Math.min(1, t / .8); c.mesh.position.lerpVectors(from, to, a * a); return a >= 1; } }); });
-        }, 900);
-        later(() => {
-          buildStage(run.stage); truck.position.copy(S.slot);
-          S.cars.forEach((c, n) => { const from = c.final.clone(); if (c.axis === 'h') from.x = (c.final.x < 0 ? -1 : 1) * 40; else from.z = (c.final.z < 0 ? -1 : 1) * 40; c.mesh.position.copy(from); let t = -n * .06; tweens.push({ update(dt) { t += dt; const a = clamp(t / .7, 0, 1); c.mesh.position.lerpVectors(from, c.final, 1 - Math.pow(1 - a, 3)); return a >= 1; } }); });
-          sfx.honk(.4);
-        }, 1900);
-        later(startPuzzle, 3000);
+          buildStage(run.stage); setCam('top', 1.7);
+          if (run.stage === 2) { fireT = 0; setFire(.25); } // 3단계 장소에 오면서 불이 보이기 시작
+        }, 1100);
+        later(() => { truck.visible = false; movers.length = 0; arriveScene(run.stage); }, 2900);
       } else {
         toast('길이 열렸다!', '소방차 출동!', 1600); updateHUD();
         later(() => finale(true), 900);
@@ -1178,7 +1133,8 @@ AFRAME.registerComponent('game', {
     let waterOn = false; const drops = [];
     function finale(win) {
       sirenOn(true); setMode('ending');
-      const pts = [[S.slot.x, 0], [FIRE_POS.x + 2.5, 0]];
+      const z2 = 0, pts = [[S.k === 2 ? S.slot.x : LX[2] + half + 30, z2], [FIRE_POS.x + 2.5, z2]];
+      if (S.k !== 2) { truck.visible = true; truck.position.set(pts[0][0], 0, z2); truck.rotation.set(0, Math.PI / 2, 0); setCam('chase', 0, truck); setFire(Math.max(FIRE.level, .7)); } // 시간 초과로 앞 골목에서 끝나면 바로 불난 곳으로
       later(() => setCam('chase', 1.6, truck), 300);
       if (!win) { // 골든타임 초과: 막힌 차는 강제처분하고 출동, 하늘은 연기로 어두워짐
         tweens.push({ t: 0, update(dt) { this.t += dt; const k = clamp(this.t / 6, 0, 1); post.dark = k * .55; setSky(k); setFire(Math.max(FIRE.level, .7 + .3 * k)); return k >= 1; } });
@@ -1225,7 +1181,7 @@ AFRAME.registerComponent('game', {
         later(() => finale(false), 400 + blockers.length * 180);
       }, 2200);
     }
-    function retry() { fadeOut(() => { resetRun(); buildStage(0); truck.visible = true; truck.position.copy(S.slot); truck.rotation.set(0, Math.PI / 2, 0); ffGuide.visible = true; setFire(.08); clearBubbles(); fadeIn(); setCam('top', 0); startPuzzle(); }); }
+    function retry() { fadeOut(() => { killCues(); movers.length = 0; tweens.length = 0; resetRun(); buildStage(0); truck.visible = false; clearBubbles(); fadeIn(); setCam('top', 0); arriveScene(0); }); }
 
     // ───────── 차 움직임 ─────────
     function moveCar(car, d, fromPos, byPlayer = true) {
@@ -1297,12 +1253,12 @@ AFRAME.registerComponent('game', {
     // ───────── 입력 ─────────
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new V3(0, 1, 0), -.9), hit = new V3();
     function rayAt(e) { const r = sc.canvas.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, sc.camera); }
-    function groundAt(e) { rayAt(e); return ray.ray.intersectPlane(plane, hit) ? hit.clone().setZ(hit.z - S.zOff) : null; } // 판 기준
+    function groundAt(e) { rayAt(e); return ray.ray.intersectPlane(plane, hit) ? hit.clone().setX(hit.x - LX[S.k]).setZ(hit.z - S.zOff) : null; } // 판 기준
     function pickAt(e) {
       rayAt(e);
       const hits = ray.intersectObjects(liveCars().map(c => c.mesh), true);
       if (hits.length) { let o = hits[0].object; while (o && !o.userData.car) o = o.parent; if (o) return o.userData.car; }
-      if (ray.ray.intersectPlane(plane, hit)) { const i = Math.round(hit.x / CELL + (N - 1) / 2), j = Math.round((hit.z - S.zOff) / CELL + (N - 1) / 2); if (i >= 0 && j >= 0 && i < N && j < N) { const id = S.grid[j * N + i]; if (id >= 0) return S.cars[id]; } }
+      if (ray.ray.intersectPlane(plane, hit)) { const i = Math.round((hit.x - LX[S.k]) / CELL + (N - 1) / 2), j = Math.round((hit.z - S.zOff) / CELL + (N - 1) / 2); if (i >= 0 && j >= 0 && i < N && j < N) { const id = S.grid[j * N + i]; if (id >= 0) return S.cars[id]; } }
       return null;
     }
     let drag = null;
@@ -1341,7 +1297,6 @@ AFRAME.registerComponent('game', {
     sc.canvas ? bindInput() : sc.addEventListener('render-target-loaded', bindInput);
     $('bMega').addEventListener('click', useMega); $('bForce').addEventListener('click', useForce);
     $('skip').addEventListener('click', skipIntro);
-    GT.initChoice($('choice'), v => choose(v === 'exit'));
 
     // ───────── 매 프레임 ─────────
     const focus = new V3(), wpos = new V3();
@@ -1354,7 +1309,7 @@ AFRAME.registerComponent('game', {
       if (truck.visible) { ffGuide.position.copy(truck.position); ffGuide.position.x -= TL * .25; ffGuide.position.y = -.6; }
       if (mode === 'puzzle' && !camTrans) {
         run.left -= dt; run.played += dt; updateGauge();
-        setFire(Math.max(FIRE.level, .08 + .92 * (1 - run.left / TOTAL)));
+        if (S.k === 2) { fireT += dt; setFire(Math.max(FIRE.level, Math.min(1, Math.max(.25 + fireT / 28, 1.05 - run.left / 60)))); }
         if (run.left <= 0) { run.left = 0; updateGauge(); timeUp(); }
         else if ((S.chatT -= dt) <= 0 && !bubs.some(b => b.alive)) { // 소방관 안내 (한 번에 하나, 천천히)
           S.chatT = rnd(8, 11);
@@ -1382,7 +1337,7 @@ AFRAME.registerComponent('game', {
       fireLight.intensity = lv > 0 ? (6 + lv * 26) * (1 - out) * (.82 + .18 * Math.sin(time * 17) * Math.sin(time * 7)) : 0;
       if (waterOn) stepWater(dt);
       truckBar.forEach((b, i) => b.material.emissiveIntensity = (Math.sin(time * 14) > 0) === !!i ? 3 : .1);
-      M.route.emissiveIntensity = .3 + .2 * Math.sin(time * 4); M.mine.emissiveIntensity = .6 + .5 * Math.sin(time * 6);
+      M.route.emissiveIntensity = .12 + .06 * Math.sin(time * 4); M.mine.emissiveIntensity = .6 + .5 * Math.sin(time * 6);
       M.illegal.emissiveIntensity = targeting ? (Math.sin(time * 14) > 0 ? 2 : .3) : .5 + .35 * Math.sin(time * 5);
       marker.hidden = true; // 내 차는 바닥 노란 테두리로만 표시
       if (false) { S.tag.position.set(S.my.mesh.position.x, 3.4, S.my.mesh.position.z); S.tag.visible = !S.my.gone && ['puzzle', 'title', 'stageclear'].includes(mode); }
@@ -1392,9 +1347,9 @@ AFRAME.registerComponent('game', {
       else { cam.position.copy(tg.p); cam.quaternion.copy(tg.q); }
       if (shake > 0) { cam.position.x += rnd(-1, 1) * shake; cam.position.z += rnd(-1, 1) * shake; shake = Math.max(0, shake - dt * 1.6); }
       // 해 그림자는 카메라가 보는 곳을 따라감
-      const inCafe = cam.position.z > CAFE_IN.z - 40;
+      const inCafe = false;
       sun.intensity = inCafe ? .6 : sunBase;
-      if (inCafe) focus.copy(CAFE_IN); else { tv.set(0, 0, -1).applyQuaternion(cam.quaternion); const k = Math.abs(tv.y) > .05 ? -cam.position.y / tv.y : 20; focus.copy(cam.position).addScaledVector(tv, clamp(k, 0, 80)); focus.y = 0; }
+      { tv.set(0, 0, -1).applyQuaternion(cam.quaternion); const k = Math.abs(tv.y) > .05 ? -cam.position.y / tv.y : 20; focus.copy(cam.position).addScaledVector(tv, clamp(k, 0, 80)); focus.y = 0; }
       sun.target.position.copy(focus); sun.position.copy(focus).add(wpos.set(-34, 52, 26));
       for (const it of bubs) if (it.alive) positionBubble(it);
     };
@@ -1419,7 +1374,7 @@ AFRAME.registerComponent('game', {
 
     $('loading').hidden = true;
     titleCard();
-    window.__game = { delayCard: n => delayCard(n), winCard: () => winCard(), loseCard: () => loseCard(), get clock() { return clock; }, get S() { return S; }, get mode() { return mode; }, run, solveCars, goalCells, moveCar, liveCars, useMega, useForce, forceOn, skipIntro, choose, get inputLock() { return inputLock; }, get camTrans() { return camTrans; }, setFire };
+    window.__game = { delayCard: n => delayCard(n), winCard: () => winCard(), loseCard: () => loseCard(), get clock() { return clock; }, get S() { return S; }, get mode() { return mode; }, run, solveCars, goalCells, moveCar, liveCars, useMega, useForce, forceOn, skipIntro, arriveScene, get inputLock() { return inputLock; }, get camTrans() { return camTrans; }, setFire };
   },
 });
 }
@@ -1463,7 +1418,7 @@ AFRAME.registerComponent('game', {
   <button class="gt-px gt-btn" id="skip" hidden><span>건너뛰기</span><i class="gt-icon" data-gt-icon="cursor"></i></button>
   <div id="anchors"></div>
 </div>
-<video id="introVid" src="intro.mp4" playsinline preload="auto" hidden></video>
+
 <div class="gt-overlay" id="overlay" hidden></div>
 <div class="gt-overlay" id="pauseOv" hidden>
   <section class="gt-px gt-modal" role="dialog" aria-labelledby="pause-title">
