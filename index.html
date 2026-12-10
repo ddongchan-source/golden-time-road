@@ -768,7 +768,8 @@ AFRAME.registerComponent('game', {
         B.glb('p_flowerbed', CAFE_POS.x - 3.6, -RW - 1.5, 0, scaleFor('p_flowerbed', { w: 2.4 }));
       }
       B.glb('p_hydrant', -half - 2.4, RW + 1.6, .4, scaleFor('p_hydrant', { h: 1.4 }));
-      B.glb('p_sign', half + 2.2, -RW - 1, 0, scaleFor('p_sign', { h: 2.8 }));
+      B.glb('p_sign', k === 2 ? -half - 2.2 : half + 2.2, -RW - 1, 0, // 3단계는 진화하는 소방관 자리라 판 왼쪽으로
+         scaleFor('p_sign', { h: 2.8 }));
       if (k === 1) B.glb('p_bench', half + 2.6, RW + 1.7, Math.PI, scaleFor('p_bench', { w: 2.6 }));
       if (k === 1) for (let q = 0; q < 80; q++) { const a = rnd(0, Math.PI * 2), r = rnd(150, 260); B.glb(Math.random() < .6 ? 'p_tree' : 'p_bush', Math.cos(a) * r, Math.sin(a) * r, rnd(0, 6), scaleFor('p_tree', { h: rnd(7, 13) })); }
       B.build(G);
@@ -1092,8 +1093,8 @@ AFRAME.registerComponent('game', {
       const ax = (tmp.x + 1) / 2 * innerWidth, ay = (1 - tmp.y) / 2 * innerHeight;
       if (it.obj === ffGuide && S && mode !== 'finale' && mode !== 'clear') {
         const r = boardRect(), w = it.b.offsetWidth, h = it.b.offsetHeight, pad = 10;
-        let L = Math.max(ax - 16, r.right + pad), T = ay - h;                       // ① 판 오른쪽
-        if (L + w > innerWidth - 8 || T < 8) {
+        let L = Math.min(ax - w + 16, r.left - pad - w), T = ay - h;               // ① 판 왼쪽 (소방차가 판 왼쪽에 있음)
+        if (L < 8 || T < 8) {
           L = clamp(ax - w / 2, 8, innerWidth - w - 8); T = r.top - h - pad;         // ② 판 위
           if (T < 8) T = r.bottom + pad;                                             // ③ 판 아래
         }
@@ -1152,7 +1153,8 @@ AFRAME.registerComponent('game', {
       c.mesh.visible = true; place(c.mesh, R0, 0); truck.visible = false; sirenOn(false);
       const finish = () => { // 건너뛰기도 여기로
         killCues(); clearBubbles(); $('skip').hidden = true;
-        movers.length = 0; c.mesh.position.copy(c.final); c.mesh.rotation.set(0, tY, 0); // 들어온 방향을 본 채로 반듯하게 멈춤 truck.visible = true; truck.position.copy(S.slot); truck.rotation.set(0, -Math.PI / 2, 0); sirenOn(true);
+        movers.length = 0; c.mesh.position.copy(c.final); c.mesh.rotation.set(0, tY, 0); // 들어온 방향을 본 채로 반듯하게 멈춤
+        truck.visible = true; truck.position.copy(S.slot); truck.rotation.set(0, -Math.PI / 2, 0); sirenOn(true);
         if (camTrans || camMode !== 'top') setCam('top', .4);
         startPuzzle();
       };
