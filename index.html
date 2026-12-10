@@ -586,6 +586,9 @@ function prepModel(name, gltf) {
   return { geo, mat, size: geo.boundingBox.getSize(new V3()) };
 }
 
+// 기기 사양에 맞춘 품질: 모바일은 해상도·텍스처·후처리를 낮추고, 실제 프레임이 느리면 단계적으로 더 낮춤
+const MOBILE = matchMedia('(pointer:coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+const Q = { dpr: Math.min(devicePixelRatio || 1, MOBILE ? 1.5 : 2), samples: MOBILE ? 2 : 4, ao: MOBILE ? 1 : 2, shadow: MOBILE ? 1024 : 2048, lvl: 0 };
 AFRAME.registerComponent('game', {
   init() {
     const L = new THREE.GLTFLoader(), MODELS = {}; let done = 0;
@@ -594,7 +597,7 @@ AFRAME.registerComponent('game', {
     const buf = s => { const bin = atob(s.slice(s.indexOf(',') + 1)), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
     const load = n => new Promise(res => {
       const ok = g => { try { MODELS[n] = prepModel(n, g); } catch (e) { console.error('[model]', n, e); } res(); }, bad = e => { console.error('[model]', n, e); res(); };
-      if (SRC && SRC[n]) { try { L.parse(buf(SRC[n]), '', ok, bad); } catch (e) { bad(e); } } else L.load((window.MODEL_URL || {})[n] || 'models/' + n + '.glb', ok, undefined, bad);
+      if (SRC && SRC[n]) { try { L.parse(buf(SRC[n]), '', ok, bad); } catch (e) { bad(e); } } else L.load((window.MODEL_URL || {})[n] || (MOBILE ? 'models_m/' : 'models/') + n + '.glb', ok, undefined, bad);
     });
     Promise.all(MODELS_LIST.map(n => load(n).then(() => { done++; document.getElementById('loadP').textContent = Math.round(done / MODELS_LIST.length * 100) + '%'; })))
       .then(() => { if (SRC) window.createImageBitmap = cib; this.boot(MODELS); });
@@ -612,9 +615,10 @@ AFRAME.registerComponent('game', {
         float ld(vec2 uv){ float z = texture2D(dt, uv).x * 2. - 1.; return 2. * near * far / (far + near - z * (far - near)); }
         // 블렌더 렌더의 앰비언트 오클루전 흉내: 깊이로 오목한 곳(건물·차와 바닥이 만나는 곳, 모서리 안쪽)만 은은하게 어둡게
         float ao(){
+          if (AO_RINGS == 0) return 1.;
           float d0 = ld(vUv); if (d0 > far * .9) return 1.;
           float occ = 0.;
-          for (int r = 0; r < 2; r++) {
+          for (int r = 0; r < AO_RINGS; r++) {
             float rw = r == 0 ? .35 : .9, ru = rw * py * .5 / d0;
             for (int i = 0; i < 6; i++) {
               float a = float(i) * .5236 + float(r) * .26; vec2 o = vec2(cos(a) / asp, sin(a)) * ru;
@@ -624,7 +628,7 @@ AFRAME.registerComponent('game', {
               occ += smoothstep(.0, rw * .5, dz);
             }
           }
-          return 1. - .42 * clamp(occ / 12., 0., 1.);
+          return 1. - .42 * clamp(occ / float(6 * AO_RINGS), 0., 1.);
         }
         vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14), 0., 1.); }
         void main(){
@@ -642,16 +646,16 @@ AFRAME.registerComponent('game', {
           c = mix(c, c * vec3(.42, .36, .36) + vec3(.03, .01, 0.), dark); // 연기로 어두워진 하늘
           gl_FragColor = vec4(c, 1.);
         }`,
-      depthTest: false, depthWrite: false,
+      depthTest: false, depthWrite: false, defines: { AO_RINGS: Q.ao },
     });
     post.scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), post.mat));
     const setupRenderer = () => {
       const R = sc.renderer, orig = R.render.bind(R), sz = new THREE.Vector2();
-      R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.NoToneMapping;
+      R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.NoToneMapping; R.setPixelRatio(Q.dpr); post.R = R;
       R.render = (s, c) => {
         if (s === post.scene || R.getRenderTarget() !== null) return orig(s, c);
         R.getDrawingBufferSize(sz);
-        if (!post.rt || post.rt.width !== sz.x || post.rt.height !== sz.y) { post.rt && post.rt.dispose(); post.rt = new THREE.WebGLRenderTarget(sz.x, sz.y, { type: THREE.HalfFloatType, samples: 4 }); post.rt.depthTexture = new THREE.DepthTexture(sz.x, sz.y, THREE.UnsignedIntType); }
+        if (!post.rt || post.rt.width !== sz.x || post.rt.height !== sz.y) { post.rt && post.rt.dispose(); post.rt = new THREE.WebGLRenderTarget(sz.x, sz.y, { type: THREE.HalfFloatType, samples: Q.samples }); post.rt.depthTexture = new THREE.DepthTexture(sz.x, sz.y, THREE.UnsignedIntType); }
         R.setRenderTarget(post.rt); orig(s, c); R.setRenderTarget(null);
         const U = post.mat.uniforms; U.t.value = post.rt.texture; U.dt.value = post.rt.depthTexture; U.near.value = c.near; U.far.value = c.far; U.py.value = c.projectionMatrix.elements[5]; U.asp.value = sz.x / sz.y; U.dark.value = post.dark; orig(post.scene, post.cam);
       };
@@ -669,7 +673,7 @@ AFRAME.registerComponent('game', {
     scene.fog = new THREE.Fog(FOG.clone(), 120, 420);
     const hemi = new THREE.HemisphereLight('#fbf5ec', '#958a7c', 1.2); scene.add(hemi);
     const sun = new THREE.DirectionalLight('#fffbf6', 1.25);
-    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 10; sun.shadow.blurSamples = 20;
+    sun.castShadow = true; sun.shadow.mapSize.set(Q.shadow, Q.shadow); sun.shadow.radius = 10; sun.shadow.blurSamples = 20;
     Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48, near: 1, far: 200 });
     sun.shadow.bias = -.0005; sun.shadow.normalBias = .04; scene.add(sun, sun.target);
     let sunBase = 1.25;
@@ -1494,9 +1498,22 @@ AFRAME.registerComponent('game', {
     const ICON = { clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>' };
 
     // 자체 게임 루프
-    let last = performance.now();
+    let last = performance.now(), pfT = 0, pfN = 0, pfCool = 3;
+    // 프레임이 꾸준히 느리면(약 40fps 미만) 해상도 → 오클루전 → 그림자 순으로 한 단계씩 낮춤
+    const degrade = () => {
+      const R = post.R; if (!R) return false;
+      if (Q.dpr > 1.01) { Q.dpr = Math.max(1, Q.dpr - .25); R.setPixelRatio(Q.dpr); dispatchEvent(new Event('resize')); return true; }
+      if (Q.ao > 0) { Q.ao--; post.mat.defines.AO_RINGS = Q.ao; post.mat.needsUpdate = true; return true; }
+      if (Q.samples > 0) { Q.samples = 0; post.rt && post.rt.dispose(); post.rt = null; return true; }
+      if (Q.shadow > 1024) { Q.shadow = 1024; sun.shadow.mapSize.set(1024, 1024); sun.shadow.map && sun.shadow.map.dispose(); sun.shadow.map = null; return true; }
+      return false;
+    };
     const loop = now => {
       const d = (now - last) / 1000; last = now;
+      if (d > 0 && d < .5 && !document.hidden && (mode === 'puzzle' || mode === 'cine' || mode === 'ending')) {
+        pfT += d; pfN++; pfCool -= d;
+        if (pfT > 2) { if (pfCool <= 0 && pfT / pfN > 1 / 40 && degrade()) { Q.lvl++; pfCool = 2.5; } pfT = 0; pfN = 0; }
+      }
       if (d > 0) { try { const k = window.__speed || 1; for (let n = 0; n < k; n++) this.step(Math.min(d, .05)); } catch (e) { console.error('[game step]', e); } }
       if (!sc.isPlaying && sc.renderer && sc.camera) { try { sc.play(); } catch (e) {} if (!sc.isPlaying) sc.renderer.render(scene, sc.camera); }
       requestAnimationFrame(loop);
@@ -1505,7 +1522,7 @@ AFRAME.registerComponent('game', {
 
     $('loading').hidden = true;
     titleCard();
-    window.__game = { truck, FIRE_POS, finale: w => finale(w), arrive: w => arrive(w), setFire: v => setFire(v), delayCard: n => delayCard(n), winCard: () => winCard(), loseCard: () => loseCard(), get clock() { return clock; }, get S() { return S; }, get mode() { return mode; }, run, solveCars, goalCells, moveCar, liveCars, useMega, useForce, forceOn, skipIntro, arriveScene, get inputLock() { return inputLock; }, get camTrans() { return camTrans; }, setFire };
+    window.__game = { Q, degrade: () => degrade(), truck, FIRE_POS, finale: w => finale(w), arrive: w => arrive(w), setFire: v => setFire(v), delayCard: n => delayCard(n), winCard: () => winCard(), loseCard: () => loseCard(), get clock() { return clock; }, get S() { return S; }, get mode() { return mode; }, run, solveCars, goalCells, moveCar, liveCars, useMega, useForce, forceOn, skipIntro, arriveScene, get inputLock() { return inputLock; }, get camTrans() { return camTrans; }, setFire };
   },
 });
 }
