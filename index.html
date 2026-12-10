@@ -873,18 +873,22 @@ AFRAME.registerComponent('game', {
     const goalCells = () => { const g = []; for (let i = 0; i < N; i++) g.push([i, S.row]); return g; };
     const onRoute = c => c.axis === 'v' ? c.j <= S.row && S.row < c.j + c.len : c.j === S.row;
     function pickPuzzle(k) {
-      const list = STAGES['s' + (k + 1)]; let n; do n = ri(0, list.length - 1); while (list.length > 1 && n === run.lastPz[k]); run.lastPz[k] = n;
-      const P = list[n], fv = Math.random() < .5, fh = Math.random() < .5; // 위아래 · 좌우 뒤집어 변형 (진로 줄을 비우는 목표는 그대로라 풀이 가능 여부 동일)
-      const cars = P.cars.map(([len, h, i, j]) => { const axis = h ? 'h' : 'v';
+      const list = STAGES['s' + (k + 1)]; let n, P, cars, row, cand, tries = 0;
+      do { // 끼어드는 조각(마지막 차)이 2칸 승용차인 판이 나올 때까지 다시 뽑음
+      do n = ri(0, list.length - 1); while (list.length > 1 && n === run.lastPz[k]);
+      P = list[n]; const fv = Math.random() < .5, fh = Math.random() < .5; // 위아래 · 좌우 뒤집어 변형 (진로 줄을 비우는 목표는 그대로라 풀이 가능 여부 동일)
+      cars = P.cars.map(([len, h, i, j]) => { const axis = h ? 'h' : 'v';
         return { len, axis, i: fh ? N - 1 - i - (axis === 'h' ? len - 1 : 0) : i, j: fv ? N - 1 - j - (axis === 'v' ? len - 1 : 0) : j }; });
-      const row = fv ? N - 1 - P.row : P.row, occ = new Set();
+      row = fv ? N - 1 - P.row : P.row; const occ = new Set();
       cars.forEach(c => { for (let q = 0; q < c.len; q++) occ.add(c.axis === 'v' ? c.i + ',' + (c.j + q) : (c.i + q) + ',' + c.j); });
       // 마지막에 끼워지는 조각 후보: ① 아래쪽(남)까지 열이 비어 있는 세로 차 → 아래에서 곧게 올라옴  ② 가장 오른쪽 세로 차 → 오른쪽 길에서 들어와 꺾어 들어감 (지나는 길에 다른 차 없음)
       const blk = cars.filter(c => c.axis === 'v' && c.j <= row && row < c.j + c.len).sort((a, b) => (b.i - a.i) || (a.len - b.len));
-      const cand = blk.filter(c => { for (let r = c.j + c.len; r < N; r++) if (occ.has(c.i + ',' + r)) return false; return true; }).map(c => [c, 'S']);
+      cand = blk.filter(c => { for (let r = c.j + c.len; r < N; r++) if (occ.has(c.i + ',' + r)) return false; return true; }).map(c => [c, 'S']);
       const eb = blk[0]; let eOK = !!eb; for (let x = eb ? eb.i + 1 : N; x < N; x++) if (occ.has(x + ',' + row)) eOK = false;
       if (eOK) cand.push([blk.find(c => c.i === blk[0].i && c.len === 2) || blk[0], 'E']);
       if (!cand.length) cand.push([blk[0], "E"]);
+      } while (!cand.some(([c]) => c.len === 2) && ++tries < 20);
+      run.lastPz[k] = n;
       const two = cand.filter(([c]) => c.len === 2), [ic, side] = pick(two.length ? two : cand);
       ic.intr = true; ic.south = side === 'S';
       return { row, cars, m: P.m };
@@ -931,7 +935,8 @@ AFRAME.registerComponent('game', {
       // 차
       P.cars.forEach((c, id) => {
         const mine = k === 0 && !!c.intr, car = { ...c, id, mine, illegal: false, gone: false, busy: false };
-        const name = mine ? 'car_mine' : c.intr ? pick(['car_blue', 'taxi', 'car_lime', 'car_pink']) : pick(c.len === 3 ? POOL3 : POOL2), md = MODELS[name], Lmax = c.len * CELL - .55;
+        const name = c.len === 3 ? pick(POOL3) : mine ? 'car_mine' : c.intr ? // 3칸은 무조건 버스·화물 트럭만 (승용차를 늘리지 않음)
+           pick(['car_blue', 'taxi', 'car_lime', 'car_pink']) : pick(c.len === 3 ? POOL3 : POOL2), md = MODELS[name], Lmax = c.len * CELL - .55;
         const body = model(name, { l: Lmax }), sw = md.size.x * body.children[0].scale.x;
         if (sw > 2.3) body.children[0].scale.multiplyScalar(2.3 / sw);
         if (c.len === 3) { const m = body.children[0], sx = 2.4 / md.size.x; m.scale.set(sx, sx, Math.max(sx, Lmax / md.size.z)); } // 3칸 차: 폭은 칸에 맞추고 길이만 늘려 3칸을 꽉 채움 (짧은 화물차도 3칸으로 보이게)
