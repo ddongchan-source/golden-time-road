@@ -872,21 +872,20 @@ AFRAME.registerComponent('game', {
     const goalCells = () => { const g = []; for (let i = 0; i < N; i++) g.push([i, S.row]); return g; };
     const onRoute = c => c.axis === 'v' ? c.j <= S.row && S.row < c.j + c.len : c.j === S.row;
     function pickPuzzle(k) {
-      const list = STAGES['s' + (k + 1)]; let n, P, opts, mk, tries = 0;
-      do { do n = ri(0, list.length - 1); while (list.length > 1 && n === run.lastPz[k]); P = list[n];
-      // 위아래 뒤집기(변형)와 끼어드는 조각을 함께 고름: 그 조각의 열이 판 아래쪽 끝까지 비어 있어야 다른 차를 통과하지 않고 아래(남쪽)에서 곧게 들어올 수 있음
-      mk = flip => {
-        const cars = P.cars.map(([len, h, i, j]) => { const axis = h ? 'h' : 'v'; return { len, axis, i, j: flip ? N - 1 - j - (axis === 'v' ? len - 1 : 0) : j }; });
-        const row = flip ? N - 1 - P.row : P.row, occ = new Set();
-        cars.forEach(c => { for (let q = 0; q < c.len; q++) occ.add(c.axis === 'v' ? c.i + ',' + (c.j + q) : (c.i + q) + ',' + c.j); });
-        const blk = cars.filter(c => c.axis === 'v' && c.j <= row && row < c.j + c.len).sort((a, b) => (b.i - a.i) || (a.len - b.len));
-        const clear = blk.filter(c => { for (let r = c.j + c.len; r < N; r++) if (occ.has(c.i + ',' + r)) return false; return true; });
-        return { cars, row, blk, clear };
-      };
-      opts = [mk(false), mk(true)].filter(o => o.clear.length); } while (!opts.length && ++tries < 30); // 남쪽에서 들어올 수 있는 퍼즐만
-      run.lastPz[k] = n; const o = opts.length ? pick(opts) : mk(Math.random() < .5);
-      const { cars, row } = o, pool = o.clear.length ? o.clear : o.blk, ic = pool.find(c => c.len === 2) || pool[0];
-      ic.intr = true; ic.south = o.clear.length > 0;
+      const list = STAGES['s' + (k + 1)]; let n; do n = ri(0, list.length - 1); while (list.length > 1 && n === run.lastPz[k]); run.lastPz[k] = n;
+      const P = list[n], fv = Math.random() < .5, fh = Math.random() < .5; // 위아래 · 좌우 뒤집어 변형 (진로 줄을 비우는 목표는 그대로라 풀이 가능 여부 동일)
+      const cars = P.cars.map(([len, h, i, j]) => { const axis = h ? 'h' : 'v';
+        return { len, axis, i: fh ? N - 1 - i - (axis === 'h' ? len - 1 : 0) : i, j: fv ? N - 1 - j - (axis === 'v' ? len - 1 : 0) : j }; });
+      const row = fv ? N - 1 - P.row : P.row, occ = new Set();
+      cars.forEach(c => { for (let q = 0; q < c.len; q++) occ.add(c.axis === 'v' ? c.i + ',' + (c.j + q) : (c.i + q) + ',' + c.j); });
+      // 마지막에 끼워지는 조각 후보: ① 아래쪽(남)까지 열이 비어 있는 세로 차 → 아래에서 곧게 올라옴  ② 가장 오른쪽 세로 차 → 오른쪽 길에서 들어와 꺾어 들어감 (지나는 길에 다른 차 없음)
+      const blk = cars.filter(c => c.axis === 'v' && c.j <= row && row < c.j + c.len).sort((a, b) => (b.i - a.i) || (a.len - b.len));
+      const cand = blk.filter(c => { for (let r = c.j + c.len; r < N; r++) if (occ.has(c.i + ',' + r)) return false; return true; }).map(c => [c, 'S']);
+      const eb = blk[0]; let eOK = !!eb; for (let x = eb ? eb.i + 1 : N; x < N; x++) if (occ.has(x + ',' + row)) eOK = false;
+      if (eOK) cand.push([blk.find(c => c.i === blk[0].i && c.len === 2) || blk[0], 'E']);
+      if (!cand.length) cand.push([blk[0], "E"]);
+      const two = cand.filter(([c]) => c.len === 2), [ic, side] = pick(two.length ? two : cand);
+      ic.intr = true; ic.south = side === 'S';
       return { row, cars, m: P.m };
     }
 
@@ -1148,16 +1147,16 @@ AFRAME.registerComponent('game', {
       const c = S.intr, fx = c.final.clone(), lz = cz(S.row), dz = fx.z - lz || .01, sgn = Math.sign(dz);
       // 길(진로 줄) 위를 왼쪽에서 달려와 자기 열에서 위/아래 칸으로 꺾어 멈춤
       const R0 = c.south ? makeRoute([[fx.x, half + 26], [fx.x, fx.z]], 2.4) // 판 아래쪽(남쪽)에서 자기 열을 따라 곧게 올라와 멈춤 — 다른 차를 지나치지 않음
-        : makeRoute([[-half - 20, lz], [fx.x - 3.2, lz], [fx.x, lz + sgn * Math.min(1.6, Math.abs(dz))], [fx.x, fx.z]], 2.4);
+        : makeRoute([[half + 20, lz], [fx.x + 3.2, lz], [fx.x, lz + sgn * Math.min(1.6, Math.abs(dz))], [fx.x, fx.z]], 2.4); // 오른쪽 길에서 진로 줄을 따라 와서 자기 열로 꺾어 멈춤 (가장 오른쪽 차라 지나는 길이 비어 있음)
       c.mesh.visible = true; place(c.mesh, R0, 0); truck.visible = false; sirenOn(false);
       const finish = () => { // 건너뛰기도 여기로
         killCues(); clearBubbles(); $('skip').hidden = true;
-        movers.length = 0; c.mesh.position.copy(c.final); c.mesh.rotation.set(0, c.rot0, 0); truck.visible = true; truck.position.copy(S.slot); truck.rotation.set(0, -Math.PI / 2, 0); sirenOn(true);
+        movers.length = 0; place(c.mesh, R0, R0.len); c.mesh.position.copy(c.final); // 들어온 방향을 본 채로 멈춤 truck.visible = true; truck.position.copy(S.slot); truck.rotation.set(0, -Math.PI / 2, 0); sirenOn(true);
         if (camTrans || camMode !== 'top') setCam('top', .4);
         startPuzzle();
       };
       S.cineEnd = finish;
-      cue(() => { sfx.honk(.3); addMover({ obj: c.mesh, route: R0, v: 16, vmax: 20, decel: true, onEnd: () => { c.mesh.rotation.set(0, c.rot0, 0); c.mesh.position.copy(c.final); squash(c); } }); }, k === 0 ? 500 : 100);
+      cue(() => { sfx.honk(.3); addMover({ obj: c.mesh, route: R0, v: 16, vmax: 20, decel: true, onEnd: () => { c.mesh.position.copy(c.final); squash(c); } }); }, k === 0 ? 500 : 100);
       cue(() => bubble(k === 0 ? '잠깐이면 되겠지?' : pick(INTR_TALK), c.mesh, k === 0 ? 'mine' : 'ill', 1800), k === 0 ? 1900 : 1400);
       cue(() => {
         sirenOn(true); truck.visible = true; truck.rotation.set(0, -Math.PI / 2, 0);
