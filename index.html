@@ -1148,15 +1148,17 @@ AFRAME.registerComponent('game', {
       // 길(진로 줄) 위를 왼쪽에서 달려와 자기 열에서 위/아래 칸으로 꺾어 멈춤
       const R0 = c.south ? makeRoute([[fx.x, half + 26], [fx.x, fx.z]], 2.4) // 판 아래쪽(남쪽)에서 자기 열을 따라 곧게 올라와 멈춤 — 다른 차를 지나치지 않음
         : makeRoute([[half + 20, lz], [fx.x + 3.2, lz], [fx.x, lz + sgn * Math.min(1.6, Math.abs(dz))], [fx.x, fx.z]], 2.4); // 오른쪽 길에서 진로 줄을 따라 와서 자기 열로 꺾어 멈춤 (가장 오른쪽 차라 지나는 길이 비어 있음)
+      const tY = c.south || sgn < 0 ? 0 : Math.PI; // 멈출 때 바라볼 방향: 자기 열 방향으로 반듯하게
       c.mesh.visible = true; place(c.mesh, R0, 0); truck.visible = false; sirenOn(false);
       const finish = () => { // 건너뛰기도 여기로
         killCues(); clearBubbles(); $('skip').hidden = true;
-        movers.length = 0; place(c.mesh, R0, R0.len); c.mesh.position.copy(c.final); // 들어온 방향을 본 채로 멈춤 truck.visible = true; truck.position.copy(S.slot); truck.rotation.set(0, -Math.PI / 2, 0); sirenOn(true);
+        movers.length = 0; c.mesh.position.copy(c.final); c.mesh.rotation.set(0, tY, 0); // 들어온 방향을 본 채로 반듯하게 멈춤 truck.visible = true; truck.position.copy(S.slot); truck.rotation.set(0, -Math.PI / 2, 0); sirenOn(true);
         if (camTrans || camMode !== 'top') setCam('top', .4);
         startPuzzle();
       };
       S.cineEnd = finish;
-      cue(() => { sfx.honk(.3); addMover({ obj: c.mesh, route: R0, v: 16, vmax: 20, decel: true, onEnd: () => { c.mesh.position.copy(c.final); squash(c); } }); }, k === 0 ? 500 : 100);
+      cue(() => { sfx.honk(.3); addMover({ obj: c.mesh, route: R0, v: 16, vmax: 20, decel: true, onEnd: () => { c.mesh.position.copy(c.final); squash(c); const y0 = c.mesh.rotation.y; let t = 0; // 사선으로 끝나도 마지막에 핸들을 꺾어 반듯하게
+          tweens.push({ update(dt) { t += dt; const a = Math.min(1, t / .3); c.mesh.rotation.y = y0 + angDiff(y0, tY) * (1 - Math.pow(1 - a, 3)); return a >= 1; } }); } }); }, k === 0 ? 500 : 100);
       cue(() => bubble(k === 0 ? '잠깐이면 되겠지?' : pick(INTR_TALK), c.mesh, k === 0 ? 'mine' : 'ill', 1800), k === 0 ? 1900 : 1400);
       cue(() => {
         sirenOn(true); truck.visible = true; truck.rotation.set(0, -Math.PI / 2, 0);
