@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>골든타임 로드</title>
+<title>골든타임 러시아워</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Noto+Sans+KR:wght@500;700;900&family=Press+Start+2P&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/aframe@1.6.0/dist/aframe-v1.6.0.min.js"></script>
@@ -1162,7 +1162,7 @@ AFRAME.registerComponent('game', {
       ['dlg', 'mega', 'choice', 'skip', 'toast'].forEach(id => $(id).hidden = true);
       resetRun(); buildStage(0); truck.visible = false;
       setCam('top', 0);
-      const el = popup({ type: 'success', icon: 'fire', title: '골든타임 로드', sub: '불법주차로 막힌 골목을 정리해, 소방차가 화재 현장에 제때 도착하게 해 주세요.',
+      const el = popup({ type: 'success', icon: 'fire', title: '골든타임 러시아워', sub: '불법주차로 막힌 골목을 정리해, 소방차가 화재 현장에 제때 도착하게 해 주세요.',
         rows: [{ icon: 'cursor', label: '차를 끌거나 눌러서 앞뒤로 밀어요' }, { icon: 'car', label: '화살표 길을 비우면 다음 골목으로 (총 3곳, 2분)' }, { icon: 'megaphone', label: '확성기: 차주를 불러 몇 대를 옮겨 줘요' }, { icon: 'hammer', label: '강제처분: 빨간 테두리 불법 주정차 1대' }],
         msg: '불이 난 곳은 세 번째 골목 너머에 있습니다.',
         buttons: [{ label: '게임 시작', icon: 'cursor', cls: 'gt-btn--primary', on: playIntro }] });
@@ -1644,7 +1644,7 @@ AFRAME.registerComponent('game', {
 <div aria-hidden="true" style="position:fixed;left:-9999px;top:0;font-family:var(--font-display);font-size:20px">1단계 2단계 마지막 골목 클리어! 길이 열렸다! 소방차 출동! 화살표 길을 비워 소방차의 길을 열어 주세요! 여기도 꽉 막혔어요! 계속 길을 비워 주세요! 불이 보여요! 서둘러요! 작전 성공 실패 0123456789</div>
 <div id="delay" hidden><div class="gt-title">나의 잠깐이<br>화재 진압을 <b id="delayN">00초</b><br>지연시켰습니다</div></div>
 <div id="fade"><span class="gt-title" id="fadeT"></span></div>
-<div id="loading"><div><div class="gt-title">골든타임 로드</div><div class="gt-num-s" id="loadP" style="margin-top:12px">0%</div></div></div>
+<div id="loading"><div><div class="gt-title">골든타임 러시아워</div><div class="gt-num-s" id="loadP" style="margin-top:12px">0%</div></div></div>
 <a-scene game vr-mode-ui="enabled:false" shadow="type:pcfsoft" light="defaultLightsEnabled:false" loading-screen="enabled:false" device-orientation-permission-ui="enabled:false" renderer="antialias:false; colorManagement:true; maxCanvasWidth:2560; maxCanvasHeight:2560">
   <a-entity id="cam" camera="fov:50; near:0.1; far:1500"></a-entity>
 </a-scene>
