@@ -345,7 +345,7 @@ a-scene canvas{touch-action:none}
 .gt-world-anchor.right{transform:translate(calc(-100% + 6 * var(--u)),-100%)}
 body:not([data-mode=puzzle]) #hud,body:not([data-mode=puzzle]) #stage,body:not([data-mode=puzzle]) #items,body:not([data-mode=puzzle]) #aim{display:none}
 body:not(.target) #aim{display:none}
-body.target a-scene canvas{cursor:crosshair}
+
 body[data-mode=cine] #tools{display:none}
 
 .gt-overlay{z-index:100}
@@ -1018,7 +1018,26 @@ AFRAME.registerComponent('game', {
 
     // ───────── 소리 ─────────
     let actx = null, sound = true;
-    const ac = () => { if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (actx && actx.state === 'suspended') actx.resume(); return actx; };
+    const ac = () => { if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); loadSnd(); } catch (e) {} } if (actx && actx.state === 'suspended') actx.resume(); return actx; };
+    // 실제 녹음 효과음 (sounds/*.mp3) — 불러오기 전이거나 실패하면 합성음으로 대신함
+    const SND = {}, SND_LIST = ['crash', 'click', 'fire', 'siren', 'water', 'yelp', 'mega', 'honk', 'slide', 'drift'];
+    function loadSnd() {
+      SND_LIST.forEach(n => { if (n in SND) return; SND[n] = null;
+        fetch((window.SOUND_URL || {})[n] || 'sounds/' + n + '.mp3').then(r => r.arrayBuffer()).then(b => new Promise((ok, bad) => actx.decodeAudioData(b, ok, bad))).then(buf => SND[n] = buf).catch(() => {}); });
+    }
+    function play(n, v = 1, o = {}) { // 한 번 재생 (반복이면 핸들 반환)
+      if (!sound) return null; const a = ac(); if (!a || !SND[n]) return null;
+      const src = a.createBufferSource(), g = a.createGain(); src.buffer = SND[n]; src.loop = !!o.loop; src.playbackRate.value = o.rate || 1;
+      g.gain.value = o.fadeIn ? 0 : v; if (o.fadeIn) g.gain.setTargetAtTime(v, a.currentTime, o.fadeIn / 3);
+      src.connect(g).connect(a.destination); src.start(a.currentTime + (o.delay || 0), o.offset || 0); return { src, g };
+    }
+    function stopSnd(h, fade = .4) { if (!h || !actx) return; h.g.gain.setTargetAtTime(0, actx.currentTime, fade / 3); setTimeout(() => { try { h.src.stop(); } catch (e) {} }, fade * 1000 + 300); }
+    const loops = {}; // 반복음: siren · fire · water
+    function loopSnd(n, on, v = 1) {
+      if (on && sound && !loops[n]) { const h = play(n, v, { loop: true, fadeIn: .4, offset: n === 'fire' ? Math.random() * 6 : 0 }); if (h) loops[n] = h; return !!h; }
+      if (!on && loops[n]) { stopSnd(loops[n]); loops[n] = null; }
+      return !!loops[n];
+    }
     function tone(f, d, type = 'sine', v = .06, f2 = null, delay = 0) {
       if (!sound) return; const a = ac(); if (!a) return; const t = a.currentTime + delay, o = a.createOscillator(), g = a.createGain();
       o.type = type; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + d);
@@ -1027,15 +1046,18 @@ AFRAME.registerComponent('game', {
     let siren = null;
     function sirenOn(on) {
       const a = ac(); if (!a) return;
+      if (on && SND.siren) { if (siren) { const s = siren; siren = null; try { s.o.stop(); s.lfo.stop(); } catch (e) {} } loopSnd('siren', true, .42); return; } // 녹음된 사이렌 우선
+      if (!on) loopSnd('siren', false);
       if (on && sound && !siren) { const o = a.createOscillator(), lfo = a.createOscillator(), lg = a.createGain(), g = a.createGain(); o.type = 'triangle'; o.frequency.value = 760; lfo.frequency.value = 1.6; lg.gain.value = 170; lfo.connect(lg).connect(o.frequency); g.gain.value = .028; o.connect(g).connect(a.destination); o.start(); lfo.start(); siren = { o, lfo, g }; }
       if (!on && siren) { const s = siren; siren = null; s.g.gain.setTargetAtTime(0, a.currentTime, .15); window.setTimeout(() => { try { s.o.stop(); s.lfo.stop(); } catch (e) {} }, 700); }
     }
     const sfx = {
-      slide: () => tone(220, .1, 'triangle', .05, 330), bump: () => tone(140, .12, 'square', .04, 90),
-      mega: () => { tone(520, .14, 'square', .05); tone(660, .18, 'square', .05, null, .15); }, smash: () => { tone(120, .35, 'sawtooth', .08, 40); tone(900, .2, 'square', .03, 200, .05); },
+      slide: () => play('slide', .38, { rate: rnd(.92, 1.12) }) || tone(220, .1, 'triangle', .05, 330), bump: () => tone(140, .12, 'square', .04, 90),
+      mega: () => { if (!play('mega', .55)) { tone(520, .14, 'square', .05); tone(660, .18, 'square', .05, null, .15); } }, smash: () => { if (!play('crash', .8, { rate: rnd(.9, 1.08) })) { tone(120, .35, 'sawtooth', .08, 40); tone(900, .2, 'square', .03, 200, .05); } },
       ok: () => { [523, 659, 784].forEach((f, i) => tone(f, .16, 'triangle', .06, null, i * .09)); }, win: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, .25, 'triangle', .07, null, i * .12)); },
-      fail: () => { [392, 330, 262].forEach((f, i) => tone(f, .3, 'sawtooth', .05, null, i * .18)); }, honk: (d = 0) => { tone(392, .12, 'square', .04, null, d); tone(330, .16, 'square', .04, null, d + .13); },
-      click: () => tone(660, .05, 'triangle', .04),
+      fail: () => { [392, 330, 262].forEach((f, i) => tone(f, .3, 'sawtooth', .05, null, i * .18)); }, honk: (d = 0) => { if (!play('honk', .6, { delay: d })) { tone(392, .12, 'square', .04, null, d); tone(330, .16, 'square', .04, null, d + .13); } },
+      drift: (d = 0) => play('drift', .5, { delay: d }), yelp: () => play('yelp', .4),
+      click: () => play('click', .7) || tone(660, .05, 'triangle', .04),
     };
 
     // ───────── HUD (골든타임 NES UI) ─────────
@@ -1125,7 +1147,7 @@ AFRAME.registerComponent('game', {
     $('bPause').addEventListener('click', () => { ac(); paused = true; sirenOn(false); GT.open($('pauseOv')); });
     $('bResume').addEventListener('click', () => { paused = false; GT.close($('pauseOv')); });
     $('bHome').addEventListener('click', () => { paused = false; GT.close($('pauseOv')); fadeOut(() => { fadeIn(); titleCard(); }); });
-    document.addEventListener('gt:settings', () => { sound = GT.settings.get().sfx; if (!sound) sirenOn(false); });
+    document.addEventListener('gt:settings', () => { sound = GT.settings.get().sfx; if (!sound) { sirenOn(false); stopAmb(); } });
     sound = GT.settings.get().sfx;
 
     // ───────── 흐름 ─────────
@@ -1135,7 +1157,7 @@ AFRAME.registerComponent('game', {
     function resetRun() { fireT = 0; Object.assign(run, { items: { ...ITEMS }, left: TOTAL, played: 0, stage: 0, moves: 0, myLost: false }); gtState = null; setFire(0); FIRE.out = 0; post.dark = 0; setSky(0); sprayers.forEach(s => s.visible = false); waterOn = false; drops.forEach(d => d.m.visible = false); }
     function setSky(k) { skyMat.uniforms.top.value.copy(SKY_TOP).lerp(SMOKE_TOP, k); skyMat.uniforms.hor.value.copy(SKY_HOR).lerp(SMOKE_HOR, k); scene.fog.color.copy(FOG).lerp(SMOKE_HOR, k); hemi.intensity = 1.2 - k * .5; sunBase = 1.25 - k * .8; }
     function titleCard() {
-      setMode('title'); sirenOn(false); clearBubbles(); killCues(); movers.length = 0; paused = false;
+      setMode('title'); sirenOn(false); stopAmb(); clearBubbles(); killCues(); movers.length = 0; paused = false;
       ['dlg', 'mega', 'choice', 'skip', 'toast'].forEach(id => $(id).hidden = true);
       resetRun(); buildStage(0); truck.visible = false;
       setCam('top', 0);
@@ -1164,7 +1186,7 @@ AFRAME.registerComponent('game', {
         startPuzzle();
       };
       S.cineEnd = finish;
-      cue(() => { sfx.honk(.3); addMover({ obj: c.mesh, route: R0, v: 16, vmax: 20, decel: true, onEnd: () => { c.mesh.position.copy(c.final); squash(c); const y0 = c.mesh.rotation.y; let t = 0; // 사선으로 끝나도 마지막에 핸들을 꺾어 반듯하게
+      cue(() => { sfx.honk(.3); if (!c.south) sfx.drift(Math.max(0, (half + 20 - fx.x - 6) / 17)); addMover({ obj: c.mesh, route: R0, v: 16, vmax: 20, decel: true, onEnd: () => { c.mesh.position.copy(c.final); squash(c); const y0 = c.mesh.rotation.y; let t = 0; // 사선으로 끝나도 마지막에 핸들을 꺾어 반듯하게
           tweens.push({ update(dt) { t += dt; const a = Math.min(1, t / .3); c.mesh.rotation.y = y0 + angDiff(y0, tY) * (1 - Math.pow(1 - a, 3)); return a >= 1; } }); } }); }, k === 0 ? 500 : 100);
       cue(() => bubble(k === 0 ? '잠깐이면 되겠지?' : pick(INTR_TALK), c.mesh, k === 0 ? 'mine' : 'ill', 1800), k === 0 ? 1900 : 1400);
       cue(() => {
@@ -1187,7 +1209,7 @@ AFRAME.registerComponent('game', {
     function checkClear() {
       updateHUD(); if (mode !== 'puzzle') return;
       if (!goalCells().every(([i, j]) => free(i, j))) return;
-      setMode('stageclear'); setTargeting(false); drag = null; sfx.ok();
+      setMode('stageclear'); setTargeting(false); drag = null; sfx.ok(); later(() => sfx.yelp(), 500);
       run.stage++; clearBubbles(); // 지식 멘트가 남아 겹치지 않게
       if (run.stage < 3) {
         toast(`${run.stage}단계 클리어!`, '다음 골목으로 이동해요', 1900); updateHUD();
@@ -1232,12 +1254,13 @@ AFRAME.registerComponent('game', {
       const tp = truck.position;
       placeCrews();
       setCam('pose', 2, null, poseAt(new V3(tp.x - 12, 4.5, tp.z + 13), new V3(FIRE_POS.x - 1, 4.5, FIRE_POS.z + 2)));
-      waterOn = true;
+      waterOn = true; loopSnd('water', true, .5); loopSnd('fire', true, win ? .45 : .6);
+      if (win) later(() => loopSnd('fire', false), 4800);
       if (win) tweens.push({ t: 0, l0: FIRE.level, update(dt) { this.t += dt; const k = clamp((this.t - 1) / 3.5, 0, 1); FIRE.out = k; return k >= 1; } });
       later(() => delayCard(win ? winCard : loseCard), win ? 5200 : 3600);
     }
     function delayCard(next) {
-      clearBubbles(); const d = $('delay'); $('delayN').textContent = Math.max(1, Math.round(run.played)) + '초';
+      clearBubbles(); loopSnd('water', false); loopSnd('fire', false); const d = $('delay'); $('delayN').textContent = Math.max(1, Math.round(run.played)) + '초';
       d.hidden = false; requestAnimationFrame(() => d.classList.add('on'));
       later(() => { d.classList.remove('on'); later(() => { d.hidden = true; next(); }, 500); }, 3200);
     }
@@ -1261,13 +1284,28 @@ AFRAME.registerComponent('game', {
       const el = popup({ type: 'timeover', icon: 'clock', title: '골든타임 초과!', sub: '소방차의 출동이 지연되었습니다.' }); GT.shake(el);
       later(() => {
         GT.close($('overlay')); post.dark = 0;
-        const blockers = S.cars.filter(c => !c.gone && cellsOf(c).some(([i, j]) => j === S.row));
-        run.myLost = blockers.includes(S.my);
-        blockers.forEach((c, n) => later(() => blast(c), n * 180));
-        later(() => finale(false), 400 + blockers.length * 180);
+        pushThrough();
       }, 2200);
     }
-    function retry() { fadeOut(() => { killCues(); movers.length = 0; tweens.length = 0; resetRun(); buildStage(0); truck.visible = false; clearBubbles(); fadeIn(); setCam('top', 0); arriveScene(0); }); }
+    // 골든타임 초과: 소방차가 진로 줄을 따라 밀고 지나가며, 앞에 닿는 차부터 차례로 날려 버림 (쾅 소리는 부딪힐 때마다)
+    function pushThrough() {
+      setMode('ending'); sirenOn(true);
+      const blockers = S.cars.filter(c => !c.gone && cellsOf(c).some(([i, j]) => j === S.row)), wp = new V3();
+      run.myLost = blockers.includes(S.my);
+      const hits = blockers.map(c => ({ c, x: c.mesh.getWorldPosition(wp).x - (c.axis === 'h' ? c.len * CELL / 2 : CELL / 2) + .2 })).sort((a, b) => a.x - b.x);
+      const last = S.k === 2, endX = last ? FIRE_POS.x - 2.5 : LX[S.k] + half + 16;
+      truck.visible = true; truck.rotation.set(0, -Math.PI / 2, 0);
+      if (last) tweens.push({ t: 0, update(dt) { this.t += dt; const k = clamp(this.t / 6, 0, 1); post.dark = k * .55; setSky(k); setFire(Math.max(FIRE.level, .7 + .3 * k)); return k >= 1; } });
+      addMover({ obj: truck, route: makeRoute([[truck.position.x, 0], [endX, 0]], 2), v: 5, vmax: 10, decel: last, onEnd: () => last ? arrive(false) : finale(false) });
+      tweens.push({ update() {
+        if (mode !== 'ending') return true;
+        const front = truck.position.x + TL / 2 - .2;
+        while (hits.length && front >= hits[0].x) { blast(hits.shift().c, false, true); shake = Math.max(shake, .7); }
+        return !hits.length;
+      } });
+    }
+    function stopAmb() { ['fire', 'water', 'siren'].forEach(n => loopSnd(n, false)); }
+    function retry() { fadeOut(() => { killCues(); stopAmb(); movers.length = 0; tweens.length = 0; resetRun(); buildStage(0); truck.visible = false; clearBubbles(); fadeIn(); setCam('top', 0); arriveScene(0); }); }
 
     // ───────── 차 움직임 ─────────
     function moveCar(car, d, fromPos, byPlayer = true) {
@@ -1292,10 +1330,10 @@ AFRAME.registerComponent('game', {
         tweens.push({ update(dt) { t += dt; const a = t / .6; m.scale.setScalar(s0 + a * 2.6); mat.opacity = .9 * (1 - a); if (a >= 1) { stageG.remove(m); mat.dispose(); return true; } } });
       }
     }
-    function blast(car, west) {
+    function blast(car, west, fwd) { // fwd: 소방차에 밀려 앞(동쪽)·대각선으로 튕겨 나감
       if (car.gone) return;
       car.gone = car.busy = true; if (S && S.cars.includes(car)) mark(car, -1);
-      const ang = west ? Math.PI + rnd(-.4, .4) : Math.atan2(car.mesh.position.z, car.mesh.position.x) + rnd(-.5, .5), vel = new V3(Math.cos(ang) * rnd(14, 22), rnd(10, 15), Math.sin(ang) * rnd(14, 22) + (west ? rnd(-8, 8) : 0)), spin = new V3(rnd(-8, 8), rnd(-6, 6), rnd(-8, 8)); let t = 0;
+      const ang = fwd ? rnd(.35, 1.05) * (car.mesh.position.z > cz(S.row) - .01 ? 1 : -1) : west ? Math.PI + rnd(-.4, .4) : Math.atan2(car.mesh.position.z, car.mesh.position.x) + rnd(-.5, .5), vel = new V3(Math.cos(ang) * rnd(14, 22), rnd(10, 15), Math.sin(ang) * rnd(14, 22) + (west ? rnd(-8, 8) : 0)), spin = new V3(rnd(-8, 8), rnd(-6, 6), rnd(-8, 8)); let t = 0;
       puff(car.mesh.position); sfx.smash(); shake = Math.max(shake, .5);
       tweens.push({ update(dt) { t += dt; vel.y -= 22 * dt; car.mesh.position.addScaledVector(vel, dt); car.mesh.rotation.x += spin.x * dt; car.mesh.rotation.y += spin.y * dt; car.mesh.rotation.z += spin.z * dt; if (t > 2.2) { car.mesh.visible = false; return true; } } });
     }
@@ -1348,14 +1386,27 @@ AFRAME.registerComponent('game', {
       return null;
     }
     let drag = null;
+    // 픽셀 손 커서: 기본(엄지·검지 벌린 집기 준비) → 차를 잡으면 집기 → 강제처분 대기는 엄지 위 주먹 → 대상 클릭 시 주먹이 딸깍 내려갔다 올라옴
+    const CUR = (() => {
+      const P = { k: '#221e28', w: '#ffd6aa', s: '#e2a478', h: '#fff0d6', c: '#d63030', d: '#96181c' }, G = {"open": ["................", "..kkkkkkkk......", ".khhwwwwwsk.....", ".kwwwwwwwwsk....", "..kkkkkkkwwsk...", ".........kwwskk.", "..........kwwssk", "..kkkk....kwwwsk", ".khwwsk..kwwwwsk", ".kwwwwskkwwwwssk", "..kksswwwwwwsskk", "....kkswwwssskd.", ".....kccccccckd.", ".....kcdcdcdckd.", ".....kkkkkkkkk..", "................"], "pinch": ["................", "................", "................", "....kkkkkkk.....", "...khwwwwwsk....", "...kwwwwwwwskk..", "....kkkkkwwwssk.", "....kkkk.kwwwsk.", "...khwwskwwwwsk.", "...kwwwwswwwssk.", "....kksswwwwsskk", ".....kkswwwssskd", "......kccccccckd", "......kcdcdcdckd", "......kkkkkkkkk.", "................"], "fist": ["....kkk.........", "...khwwk........", "...kwwwk........", "...kwwwk........", "...kwwwskkkkk...", "..kkwwwskhwwwk..", ".khwwwwskwwwsk..", ".kwwwwwskkkkkkk.", ".kwwwwwskhwwwsk.", ".kwwwwwskwwwssk.", ".kswwwwskkkkkkk.", ".kswwwwskhwwsk..", "..ksssssskkkkd..", "...kcccccccckd..", "...kcdcdcdcckd..", "...kkkkkkkkkk..."]};
+      const make = (g, dy) => { const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d');
+        g.forEach((r, y) => [...r].forEach((ch, X) => { if (P[ch] && y + dy < 16) { x.fillStyle = P[ch]; x.fillRect(X * 2, (y + dy) * 2, 2, 2); } })); return c.toDataURL(); };
+      return { open: `url(${make(G.open, 0)}) 4 12, grab`, pinch: `url(${make(G.pinch, 0)}) 8 14, grabbing`, fist: `url(${make(G.fist, 0)}) 14 16, pointer`, press: `url(${make(G.fist, 2)}) 14 16, pointer` };
+    })();
+    let curNow = '', pressUntil = 0, fistUntil = 0;
+    function updCursor() {
+      if (!sc.canvas) return; const t = performance.now();
+      const k = t < pressUntil ? 'press' : (targeting || t < fistUntil) ? 'fist' : drag ? 'pinch' : 'open';
+      if (k !== curNow) { curNow = k; sc.canvas.style.cursor = CUR[k]; }
+    }
     function bindInput() {
       const cv = sc.canvas;
       cv.addEventListener('pointerdown', e => {
         if (mode !== 'puzzle' || camTrans || inputLock || drag) return;
-        if (targeting) { const c = pickAt(e); if (c && !c.busy) forceOn(c); return; }
+        if (targeting) { const c = pickAt(e); pressUntil = performance.now() + 120; fistUntil = performance.now() + 420; if (c && !c.busy) forceOn(c); return; }
         const car = pickAt(e), g = groundAt(e); if (!car || car.busy || !g) return;
         try { cv.setPointerCapture(e.pointerId); } catch (er) {}
-        drag = { car, id: e.pointerId, sx: e.clientX, sy: e.clientY, g0: g, base: car.mesh.position.clone(), range: slideRange(car), off: 0, moved: false };
+        drag = { car, id: e.pointerId, sx: e.clientX, sy: e.clientY, g0: g, base: car.mesh.position.clone(), range: slideRange(car), off: 0, moved: false }; play('click', .35, { rate: 1.25 });
       });
       cv.addEventListener('pointermove', e => {
         if (!drag || e.pointerId !== drag.id) return;
@@ -1387,6 +1438,7 @@ AFRAME.registerComponent('game', {
     // ───────── 매 프레임 ─────────
     const focus = new V3(), wpos = new V3();
     this.step = dt => {
+      updCursor();
       if (paused) return;
       clock += dt; time += dt;
       for (let i = 0; i < timers.length; i++) { const t = timers[i]; if (t.at <= clock) { timers.splice(i--, 1); if (!t.dead) t.fn(); } }
@@ -1530,7 +1582,7 @@ AFRAME.registerComponent('game', {
 
     $('loading').hidden = true;
     titleCard();
-    window.__game = { Q, degrade: () => degrade(), truck, FIRE_POS, finale: w => finale(w), arrive: w => arrive(w), setFire: v => setFire(v), delayCard: n => delayCard(n), winCard: () => winCard(), loseCard: () => loseCard(), get clock() { return clock; }, get S() { return S; }, get mode() { return mode; }, run, solveCars, goalCells, moveCar, liveCars, useMega, useForce, forceOn, skipIntro, arriveScene, get inputLock() { return inputLock; }, get camTrans() { return camTrans; }, setFire };
+    window.__game = { timeUp: () => timeUp(), Q, degrade: () => degrade(), truck, FIRE_POS, finale: w => finale(w), arrive: w => arrive(w), setFire: v => setFire(v), delayCard: n => delayCard(n), winCard: () => winCard(), loseCard: () => loseCard(), get clock() { return clock; }, get S() { return S; }, get mode() { return mode; }, run, solveCars, goalCells, moveCar, liveCars, useMega, useForce, forceOn, skipIntro, arriveScene, get inputLock() { return inputLock; }, get camTrans() { return camTrans; }, setFire };
   },
 });
 }
