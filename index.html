@@ -1020,7 +1020,7 @@ AFRAME.registerComponent('game', {
     let actx = null, sound = true;
     const ac = () => { if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); loadSnd(); } catch (e) {} } if (actx && actx.state === 'suspended') actx.resume(); return actx; };
     // 실제 녹음 효과음 (sounds/*.mp3) — 불러오기 전이거나 실패하면 합성음으로 대신함
-    const SND = {}, SND_LIST = ['crash', 'click', 'fire', 'siren', 'water', 'yelp', 'mega', 'honk', 'slide', 'drift'];
+    const SND = {}, SND_LIST = ['crash', 'click', 'fire', 'siren', 'water', 'yelp', 'mega', 'honk', 'slide', 'drift', 'park', 'brake'];
     function loadSnd() {
       SND_LIST.forEach(n => { if (n in SND) return; SND[n] = null;
         fetch((window.SOUND_URL || {})[n] || 'sounds/' + n + '.mp3').then(r => r.arrayBuffer()).then(b => new Promise((ok, bad) => actx.decodeAudioData(b, ok, bad))).then(buf => SND[n] = buf).catch(() => {}); });
@@ -1052,11 +1052,13 @@ AFRAME.registerComponent('game', {
       if (!on && siren) { const s = siren; siren = null; s.g.gain.setTargetAtTime(0, a.currentTime, .15); window.setTimeout(() => { try { s.o.stop(); s.lfo.stop(); } catch (e) {} }, 700); }
     }
     const sfx = {
-      slide: () => play('slide', .38, { rate: rnd(.92, 1.12) }) || tone(220, .1, 'triangle', .05, 330), bump: () => tone(140, .12, 'square', .04, 90),
+      slide: () => play('slide', .5, { rate: rnd(.94, 1.08) }) || tone(220, .1, 'triangle', .05, 330), bump: () => tone(140, .12, 'square', .04, 90),
       mega: () => { if (!play('mega', .55)) { tone(520, .14, 'square', .05); tone(660, .18, 'square', .05, null, .15); } }, smash: () => { if (!play('crash', .8, { rate: rnd(.9, 1.08) })) { tone(120, .35, 'sawtooth', .08, 40); tone(900, .2, 'square', .03, 200, .05); } },
       ok: () => { [523, 659, 784].forEach((f, i) => tone(f, .16, 'triangle', .06, null, i * .09)); }, win: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, .25, 'triangle', .07, null, i * .12)); },
       fail: () => { [392, 330, 262].forEach((f, i) => tone(f, .3, 'sawtooth', .05, null, i * .18)); }, honk: (d = 0) => { if (!play('honk', .6, { delay: d })) { tone(392, .12, 'square', .04, null, d); tone(330, .16, 'square', .04, null, d + .13); } },
       drift: (d = 0) => play('drift', .5, { delay: d }),
+      brake: (d = 0) => play('brake', .5, { delay: d }), // 마지막 차가 멈출 때 브레이크 마찰음 (한 번)
+      park: (d = 0) => play('park', .7, { delay: d }) || tone(180, .08, 'square', .04, 120, d), // 마지막 차가 주차되면 핸드브레이크
       yelp: () => { const h = loops.siren; if (h) { const t = actx.currentTime; h.g.gain.setTargetAtTime(.03, t, .08); h.g.gain.setTargetAtTime(.42, t + 2.5, .3); } return play('yelp', .4); }, // 두 사이렌이 겹치지 않게 반복 사이렌을 잠시 낮춤
       click: () => play('click', .7) || tone(660, .05, 'triangle', .04),
     };
@@ -1187,7 +1189,7 @@ AFRAME.registerComponent('game', {
         startPuzzle();
       };
       S.cineEnd = finish;
-      cue(() => { sfx.honk(.3); if (!c.south) sfx.drift(Math.max(0, (half + 20 - fx.x - 6) / 17)); addMover({ obj: c.mesh, route: R0, v: 16, vmax: 20, decel: true, onEnd: () => { c.mesh.position.copy(c.final); squash(c); const y0 = c.mesh.rotation.y; let t = 0; // 사선으로 끝나도 마지막에 핸들을 꺾어 반듯하게
+      cue(() => { sfx.honk(.3); if (!c.south) sfx.drift(Math.max(0, (half + 20 - fx.x - 6) / 17)); addMover({ obj: c.mesh, route: R0, v: 16, vmax: 20, decel: true, events: [{ rem: .8, fn: () => sfx.brake() }], onEnd: () => { c.mesh.position.copy(c.final); squash(c); sfx.park(.2); const y0 = c.mesh.rotation.y; let t = 0; // 사선으로 끝나도 마지막에 핸들을 꺾어 반듯하게
           tweens.push({ update(dt) { t += dt; const a = Math.min(1, t / .3); c.mesh.rotation.y = y0 + angDiff(y0, tY) * (1 - Math.pow(1 - a, 3)); return a >= 1; } }); } }); }, k === 0 ? 500 : 100);
       cue(() => bubble(k === 0 ? '잠깐이면 되겠지?' : pick(INTR_TALK), c.mesh, k === 0 ? 'mine' : 'ill', 1800), k === 0 ? 1900 : 1400);
       cue(() => {
